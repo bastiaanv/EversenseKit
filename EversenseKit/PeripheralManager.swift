@@ -337,13 +337,16 @@ extension PeripheralManager: CBPeripheralDelegate {
         let packet = Eversense365.PushAlarmWithDataPacket(currentGlucose: cgmManager.state.recentGlucoseInMgDl ?? 0)
         let response = packet.parseResponse(data: data)
         guard response.alarm.code != .unknown else {
-            logger.warning("[365] Received unknown alarm: \(response.alarmRaw)", type: .receive)
+            logger.warning("[365] Received unknown alarm: \(response.alarmRaw), data: \(data.hexString())", type: .receive)
             return true
         }
 
         cgmManager.handleAlarm(alarms: EversenseCGMManager.alarms(afterPush: response.alarm, current: cgmManager.state.activeAlarms))
 
-        logger.debug("[365] Received alarm", type: .receive)
+        logger.info(
+            "[365] Received alarm: \(response.alarm.code), datetime: \(response.datetime), data: \(data.hexString())",
+            type: .receive
+        )
         return true
     }
 
