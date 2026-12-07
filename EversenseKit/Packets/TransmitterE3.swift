@@ -23,10 +23,6 @@ extension EversenseE3 {
                 lastGlucoseTimestamp: lastGlucoseTimestamp
             )
 
-            let message =
-                "GetLogValuePacket -  from: \(range.from), to: \(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp)"
-            logger.debug(message)
-
             var glucoseHistory: [GetGlucoseLogResponse] = []
             for index in range.from ... range.to {
                 let pageResponse: GetGlucoseLogResponse = try peripheralManager.write(GetGlucoseLogPacket(index: index))
@@ -59,7 +55,9 @@ extension EversenseE3 {
                 raw: ""
             ))
 
-            logger.info("[E3] Glucose data read  - timestamp: \(Date.now), count: \(samples.count)")
+            logger.info(
+                "[E3] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.from)-\(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(glucoseHistory.count), new: \(samples.map(\.logDescription))"
+            )
             return samples
         } catch {
             logger.error("[E3] Something went wrong during readGlucoseData: \(error)")

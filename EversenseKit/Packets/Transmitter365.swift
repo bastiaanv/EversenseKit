@@ -21,10 +21,6 @@ extension Eversense365 {
                 lastGlucoseTimestamp: lastGlucoseTimestamp
             )
 
-            let message =
-                "GetLogValuePacket -  from: \(range.from), to: \(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp)"
-            logger.debug(message)
-
             let historyResponse: GetGlucoseLogValuesResponse = try peripheralManager
                 .write(GetGlucoseLogValuesPacket(from: range.from, to: range.to), timeout: .seconds(15))
 
@@ -40,11 +36,14 @@ extension Eversense365 {
                     )
                 }
 
-            guard let mostRecentGlucose = samples.last else {
+            logger.info(
+                "[365] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.from)-\(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(historyResponse.glucoseHistory.count), new: \(samples.map(\.logDescription))"
+            )
+
+            guard !samples.isEmpty else {
                 return nil
             }
 
-            logger.info("[365] Glucose data read  - timestamp: \(Date.now), count: \(samples.count)")
             return samples
         } catch {
             logger.error("[365] Something went wrong during readGlucoseData: \(error)")
@@ -111,6 +110,9 @@ extension Eversense365 {
             logger.debug("Sending GetActiveAlarmsPacket")
             let alarmsRequest = GetActiveAlarmsPacket(currentGlucose: cgmManager.state.recentGlucoseInMgDl ?? 0)
             let activeAlarms: GetActiveAlarmsResponse = try peripheralManager.write(alarmsRequest)
+            logger.info(
+                "[365] Active alarms: \(activeAlarms.alarms.map(\.code)), signal: \(signalStrength.signalStrength) (\(signalStrength.rawValue)), battery: \(sensorInformation.batteryLevel)%"
+            )
             cgmManager.handleAlarm(alarms: activeAlarms.alarms)
 
             cgmManager.updateState {
