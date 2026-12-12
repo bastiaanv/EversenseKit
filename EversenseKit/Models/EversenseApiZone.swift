@@ -37,7 +37,7 @@ public enum EversenseApiZone: UInt8 {
     var diagnosticUrl: String {
         switch self {
         case .US:
-            return "https://usmobileappmsprod.eversensedms.com/api/v1.0/DiagnosticLog/"
+            return Self.usEcmsBaseUrl + "api/v1/DiagnosticLog/"
         case .OutsideUS:
             return "https://ousmobileappmsprod.eversensedms.com/api/v1.0/DiagnosticLog/"
         }
