@@ -52,7 +52,7 @@ enum DMSApi {
                 cgmManager: cgmManager,
                 method: "PUT",
                 url: url,
-                body: body,
+                body: UploadAppDataRequest(AppData: [body]),
                 ecmsEnvelope: true
             )
         }
@@ -87,7 +87,7 @@ enum DMSApi {
                 cgmManager: cgmManager,
                 method: "PUT",
                 url: url,
-                body: body,
+                body: UploadCurrentGlucoseValuesRequest(CurrentGlucoseValuesData: [body]),
                 ecmsEnvelope: true
             )
         }
@@ -183,14 +183,20 @@ enum DMSApi {
         let sensorId = cgmManager.state.sensorId.base64EncodedString()
 
         if !readings.isEmpty {
-            let body = UploadGlucoseDataRequest(GlucoseDataList: readings.enumerated().map { index, reading in
+            let entries = readings.map {
                 UploadGlucoseDataRequest.GlucoseDataEntry(
-                    RecordNumber: index + 1, // 1-based, like the legacy byte-packet record numbers
-                    GlucoseDateTime: dateFormatter.string(from: reading.datetime),
-                    GlucoseValue: Int(reading.glucoseInMgDl),
+                    EventDate: dateFormatter.string(from: $0.datetime),
+                    GlucoseValue: Int($0.glucoseInMgDl),
                     SensorId: sensorId
                 )
-            })
+            }
+
+            guard let md5Hash = try? md5Hex(of: entries) else {
+                logger.error("Could not hash glucose data...")
+                return .other("Could not hash glucose data")
+            }
+
+            let body = UploadGlucoseDataRequest(GlucoseData: entries, TransmitterSNo: transmitterId, MD5Hash: md5Hash)
 
             let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: glucoseDataURL, body: body, ecmsEnvelope: true)
             if !result.isSuccess {
@@ -199,13 +205,20 @@ enum DMSApi {
         }
 
         if !calibrations.isEmpty {
-            let body = UploadCalibrationDataRequest(CalibrationDataList: calibrations.enumerated().map { index, calibration in
+            let entries = calibrations.map {
                 UploadCalibrationDataRequest.CalibrationDataEntry(
-                    RecordNumber: index + 1,
-                    GlucoseDateTime: dateFormatter.string(from: calibration.datetime),
-                    GlucoseValue: Int(calibration.glucoseInMgDl)
+                    EventDate: dateFormatter.string(from: $0.datetime),
+                    GlucoseValue: Int($0.glucoseInMgDl),
+                    EventTypeId: 10 // Calibration; the model has no manual-vs-automatic distinction
                 )
-            })
+            }
+
+            guard let md5Hash = try? md5Hex(of: entries) else {
+                logger.error("Could not hash calibration data...")
+                return .other("Could not hash calibration data")
+            }
+
+            let body = UploadCalibrationDataRequest(CalibrationData: entries, MD5Hash: md5Hash)
 
             let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: calibrationDataURL, body: body, ecmsEnvelope: true)
             if !result.isSuccess {
@@ -214,14 +227,21 @@ enum DMSApi {
         }
 
         if !alerts.isEmpty {
-            let body = UploadAlertRequest(AlertList: alerts.enumerated().map { index, alert in
+            let entries = alerts.map {
                 UploadAlertRequest.AlertEntry(
-                    RecordNumber: index + 1,
-                    AlertDateTime: dateFormatter.string(from: alert.datetime),
-                    GlucoseValue: Int(alert.glucoseInMgDl),
-                    AlertCode: Int(alert.code.dmsCode)
+                    AlertName: $0.code.title,
+                    DateTime: dateFormatter.string(from: $0.datetime),
+                    AlertNumber: Int($0.code.dmsCode),
+                    GlucoseValue: Int($0.glucoseInMgDl)
                 )
-            })
+            }
+
+            guard let md5Hash = try? md5Hex(of: entries) else {
+                logger.error("Could not hash alert data...")
+                return .other("Could not hash alert data")
+            }
+
+            let body = UploadAlertRequest(AlertData: entries, MD5Hash: md5Hash)
 
             let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: alertURL, body: body, ecmsEnvelope: true)
             if !result.isSuccess {
@@ -234,10 +254,14 @@ enum DMSApi {
             method: "PUT",
             url: transmitterInfoURL,
             body: UploadTransmitterInfoRequest(
-                deviceType: "SMSIMeter",
-                deviceName: "Senseonics Transmitter",
-                deviceID: transmitterId,
-                FWVersion: version
+                TransmitterInfoData: [
+                    UploadTransmitterInfoRequest.TransmitterInfoEntry(
+                        deviceType: "SMSIMeter",
+                        deviceName: "Senseonics Transmitter",
+                        deviceID: transmitterId,
+                        FWVersion: version
+                    )
+                ]
             ),
             ecmsEnvelope: true
         )
@@ -250,8 +274,12 @@ enum DMSApi {
             method: "PUT",
             url: sensorInfoURL,
             body: UploadSensorInfoRequest(
-                SensorId: sensorId,
-                AlgorithmVersion: cgmManager.state.is365 ? "10" : "1"
+                SensorInfoData: [
+                    UploadSensorInfoRequest.SensorInfoEntry(
+                        SensorId: sensorId,
+                        AlgorithmVersion: cgmManager.state.is365 ? "10" : "1"
+                    )
+                ]
             ),
             ecmsEnvelope: true
         )
@@ -455,10 +483,12 @@ enum DMSApi {
     /// POSTs an ECMS diagnostic log batch (US only). The wrapper's MD5Hash is the MD5
     /// hex digest of the compact JSON of the log array.
     ///
-    /// TODO(UNVERIFIED): the MD5Hash recipe is a best guess — 25 black-box variants
-    /// failed against production, so the server likely canonicalizes differently.
-    /// Expect rejections until the recipe is confirmed; they now surface as .rejected
-    /// instead of being masked.
+    /// TODO(UNVERIFIED): the MD5Hash recipe (also used for GlucoseData, CalibrationData
+    /// and Alert bodies) is a best guess — recipe unverified; the server rejects all
+    /// MD5-gated uploads until confirmed (production probe: 25+ variants failed, so it
+    /// likely canonicalizes differently). Field-level validation on the clinical
+    /// endpoints only runs after the hash check, so their item schemas are UNVERIFIED
+    /// as well. Rejections surface as .rejected instead of being masked.
     private static func uploadECMSDiagnosticLogs<Entry: Encodable, Body: Codable>(
         cgmManager: EversenseCGMManager,
         ecmsUrl: String,
