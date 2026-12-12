@@ -29,7 +29,7 @@ enum DMSApi {
 
     static func uploadAppValues(cgmManager: EversenseCGMManager) async -> DMSUploadResult {
         let hostApp = HostApp.current
-        let body = UploadAppValuesRequest(
+        let body = await UploadAppValuesRequest(
             Active: true,
             AppOS: "iOS",
             AppOSVersion: UIDevice.current.systemVersion,
