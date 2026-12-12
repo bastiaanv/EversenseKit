@@ -27,46 +27,64 @@ enum DMSApi {
     }()
 
     static func uploadAppValues(cgmManager: EversenseCGMManager) async -> DMSUploadResult {
+        let hostApp = HostApp.current
+        let body = UploadAppValuesRequest(
+            Active: true,
+            AppOS: "iOS",
+            AppOSVersion: UIDevice.current.systemVersion,
+            AppName: hostApp.name,
+            AppVersion: hostApp.version,
+            AppReserveField1: Self.generateLocaleTimezone(),
+            DeviceType: Self.getDeviceType(),
+            AutoSync: 0
+        )
+
+        // US uses the ECMS App Upsert endpoint; OUS keeps the legacy care endpoint
+        // until its ECMS migration is available (see EversenseApiZone.ecmsUrl).
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard let url = URL(string: "\(ecmsUrl)api/v1/App/Upsert") else {
+                logger.error("Could not create URL...")
+                return .other("Could not create URL")
+            }
+
+            return await doUploadRequest(cgmManager: cgmManager, method: "PUT", url: url, body: body)
+        }
+
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutAppValues") else {
             logger.error("Could not create URL...")
             return .other("Could not create URL")
         }
 
-        let hostApp = HostApp.current
-        return await doUploadRequest(
-            cgmManager: cgmManager,
-            url: url,
-            body: await UploadAppValuesRequest(
-                Active: true,
-                AppOS: "iOS",
-                AppOSVersion: UIDevice.current.systemVersion,
-                AppName: hostApp.name,
-                AppVersion: hostApp.version,
-                AppReserveField1: Self.generateLocaleTimezone(),
-                DeviceType: Self.getDeviceType(),
-                AutoSync: 0
-            )
-        )
+        return await doUploadRequest(cgmManager: cgmManager, method: "POST", url: url, body: body)
     }
 
     static func uploadCurrentValues(cgmManager: EversenseCGMManager, reading: CGMReading) async -> DMSUploadResult {
+        let body = UploadCurrentGlucoseRequest(
+            CurrentGlucose: Int(reading.glucoseInMgDl),
+            CGTime: dateFormatter.string(from: reading.datetime),
+            GlucoseTrend: mapTrend(reading.trend),
+            SignalStrength: Int(cgmManager.state.signalStrength.rawValue),
+            BatteryStrength: cgmManager.state.batteryPercentage,
+            IsTransmitterConnected: true
+        )
+
+        // US uses the ECMS CurrentGlucoseValues Upsert endpoint; OUS keeps the legacy
+        // care endpoint until its ECMS migration is available (see EversenseApiZone.ecmsUrl).
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard let url = URL(string: "\(ecmsUrl)api/v1/CurrentGlucoseValues/Upsert") else {
+                logger.error("Could not create URL...")
+                return .other("Could not create URL")
+            }
+
+            return await doUploadRequest(cgmManager: cgmManager, method: "PUT", url: url, body: body)
+        }
+
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutCurrentValues") else {
             logger.error("Could not create URL...")
             return .other("Could not create URL")
         }
 
-        return await doUploadRequest(
-            cgmManager: cgmManager,
-            url: url,
-            body: UploadCurrentGlucoseRequest(
-                CurrentGlucose: Int(reading.glucoseInMgDl),
-                CGTime: dateFormatter.string(from: reading.datetime),
-                GlucoseTrend: mapTrend(reading.trend),
-                SignalStrength: Int(cgmManager.state.signalStrength.rawValue),
-                BatteryStrength: cgmManager.state.batteryPercentage,
-                IsTransmitterConnected: true
-            )
-        )
+        return await doUploadRequest(cgmManager: cgmManager, method: "POST", url: url, body: body)
     }
 
     static func uploadDeviceEvents(
@@ -75,18 +93,33 @@ enum DMSApi {
         calibrations: [CalibrationEvent],
         alerts: [ActiveAlarm]
     ) async -> DMSUploadResult {
-        guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutDeviceEvents") else {
-            logger.error("Could not create URL...")
-            return .other("Could not create URL")
-        }
-
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
             return .other("transmitterId is nil")
         }
 
+        // US: ECMS splits device events into per-type JSON endpoints. OUS keeps the
+        // legacy PutDeviceEvents byte-packet endpoint until its ECMS migration is
+        // available (see EversenseApiZone.ecmsUrl).
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            return await uploadDeviceEventsViaECMS(
+                cgmManager: cgmManager,
+                ecmsUrl: ecmsUrl,
+                transmitterId: transmitterId,
+                readings: readings,
+                calibrations: calibrations,
+                alerts: alerts
+            )
+        }
+
+        guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutDeviceEvents") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
         return await doUploadRequest(
             cgmManager: cgmManager,
+            method: "POST",
             url: url,
             body: UploadDeviceEventRequest(
                 deviceType: "SMSIMeter",
@@ -100,6 +133,116 @@ enum DMSApi {
                 algorithmVersion: cgmManager.state.is365 ? "10" : "1"
             )
         )
+    }
+
+    /// Issues the ECMS per-type upload endpoints for a device-events batch. Succeeds
+    /// only if every sub-request succeeds; the first failure is returned so the caller
+    /// keeps its pending batch for retry. Sub-requests without data are skipped: iOS
+    /// does not collect patient events, thresholds/user settings or sensor metrics for
+    /// DMS upload, so PatientEvents/Post, UserSettings/Upsert and SensorMetrics/Upsert
+    /// are intentionally not called.
+    private static func uploadDeviceEventsViaECMS(
+        cgmManager: EversenseCGMManager,
+        ecmsUrl: String,
+        transmitterId: String,
+        readings: [CGMReading],
+        calibrations: [CalibrationEvent],
+        alerts: [ActiveAlarm]
+    ) async -> DMSUploadResult {
+        guard
+            let glucoseDataURL = URL(string: "\(ecmsUrl)api/v1/GlucoseData/Post"),
+            let calibrationDataURL = URL(string: "\(ecmsUrl)api/v1/CalibrationData/Post"),
+            let alertURL = URL(string: "\(ecmsUrl)api/v1/Alert/Post"),
+            let transmitterInfoURL = URL(string: "\(ecmsUrl)api/v1/TransmitterInfo/Upsert"),
+            let sensorInfoURL = URL(string: "\(ecmsUrl)api/v1/SensorInfo/Upsert")
+        else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
+        guard let version = cgmManager.state.version else {
+            logger.error("version is nil")
+            return .other("version is nil")
+        }
+
+        let sensorId = cgmManager.state.sensorId.base64EncodedString()
+
+        if !readings.isEmpty {
+            let body = UploadGlucoseDataRequest(GlucoseDataList: readings.enumerated().map { index, reading in
+                UploadGlucoseDataRequest.GlucoseDataEntry(
+                    RecordNumber: index + 1, // 1-based, like the legacy byte-packet record numbers
+                    GlucoseDateTime: dateFormatter.string(from: reading.datetime),
+                    GlucoseValue: Int(reading.glucoseInMgDl),
+                    SensorId: sensorId
+                )
+            })
+
+            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: glucoseDataURL, body: body)
+            if !result.isSuccess {
+                return result
+            }
+        }
+
+        if !calibrations.isEmpty {
+            let body = UploadCalibrationDataRequest(CalibrationDataList: calibrations.enumerated().map { index, calibration in
+                UploadCalibrationDataRequest.CalibrationDataEntry(
+                    RecordNumber: index + 1,
+                    GlucoseDateTime: dateFormatter.string(from: calibration.datetime),
+                    GlucoseValue: Int(calibration.glucoseInMgDl)
+                )
+            })
+
+            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: calibrationDataURL, body: body)
+            if !result.isSuccess {
+                return result
+            }
+        }
+
+        if !alerts.isEmpty {
+            let body = UploadAlertRequest(AlertList: alerts.enumerated().map { index, alert in
+                UploadAlertRequest.AlertEntry(
+                    RecordNumber: index + 1,
+                    AlertDateTime: dateFormatter.string(from: alert.datetime),
+                    GlucoseValue: Int(alert.glucoseInMgDl),
+                    AlertCode: Int(alert.code.dmsCode)
+                )
+            })
+
+            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: alertURL, body: body)
+            if !result.isSuccess {
+                return result
+            }
+        }
+
+        let transmitterInfoResult = await doUploadRequest(
+            cgmManager: cgmManager,
+            method: "PUT",
+            url: transmitterInfoURL,
+            body: UploadTransmitterInfoRequest(
+                deviceType: "SMSIMeter",
+                deviceName: "Senseonics Transmitter",
+                deviceID: transmitterId,
+                FWVersion: version
+            )
+        )
+        if !transmitterInfoResult.isSuccess {
+            return transmitterInfoResult
+        }
+
+        let sensorInfoResult = await doUploadRequest(
+            cgmManager: cgmManager,
+            method: "PUT",
+            url: sensorInfoURL,
+            body: UploadSensorInfoRequest(
+                SensorId: sensorId,
+                AlgorithmVersion: cgmManager.state.is365 ? "10" : "1"
+            )
+        )
+        if !sensorInfoResult.isSuccess {
+            return sensorInfoResult
+        }
+
+        return .success
     }
 
     static func uploadBatteryLogs(
@@ -123,6 +266,7 @@ enum DMSApi {
 
         return await doUploadRequest(
             cgmManager: cgmManager,
+            method: "POST",
             url: url,
             body: batteryLogs.map {
                 UploadBatteryLogRequest(
@@ -159,6 +303,7 @@ enum DMSApi {
 
         return await doUploadRequest(
             cgmManager: cgmManager,
+            method: "POST",
             url: url,
             body: essentailLogs.map {
                 UploadEssentailLogRequest(
@@ -195,6 +340,7 @@ enum DMSApi {
 
         return await doUploadRequest(
             cgmManager: cgmManager,
+            method: "POST",
             url: url,
             body: rawGlucoseLogs.map {
                 UploadAlgorihmLogRequest(
@@ -211,14 +357,14 @@ enum DMSApi {
         )
     }
 
-    private static func doUploadRequest(cgmManager: EversenseCGMManager, url: URL, body: any Codable) async -> DMSUploadResult {
+    private static func doUploadRequest(cgmManager: EversenseCGMManager, method: String, url: URL, body: any Codable) async -> DMSUploadResult {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
             return .networkError("Not authenticated")
         }
 
         do {
             var request = URLRequest(url: url)
-            request.httpMethod = "POST"
+            request.httpMethod = method
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.httpBody = try JSONEncoder().encode(body)
