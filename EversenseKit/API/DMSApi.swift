@@ -692,10 +692,10 @@ enum DMSApi {
                 url: url,
                 token: token,
                 body: NowAppInviteRequest(
-                    inviteNowSubscribersUser: .init(
-                        langCode: "en",
-                        referenceName: fullName,
-                        senderEmail: email
+                    InviteNowSubscribersUser: .init(
+                        LangCode: "en",
+                        ReferenceName: fullName,
+                        SenderEmail: email
                     )
                 ),
                 errorContext: "NowApp/Invite"
@@ -733,7 +733,7 @@ enum DMSApi {
                 method: "PUT",
                 url: url,
                 token: token,
-                body: NowAppUpdateStatusRequest(status: 2, followerEmail: email),
+                body: NowAppUpdateStatusRequest(Status: 2, FollowerEmail: email),
                 errorContext: "NowApp/UpdateStatus"
             )
             return

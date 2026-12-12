@@ -63,23 +63,24 @@ struct NowUser: Codable {
     }
 }
 
-/// Body for PUT api/v1/NowApp/Invite. Shape verified against the Eversense 365 app
-/// (v8.4.0 US build).
+/// Body for PUT api/v1/NowApp/Invite. Live-verified against US production: a camelCase
+/// body gets HTTP 500, the PascalCase casing below is required.
 struct NowAppInviteRequest: Encodable {
-    let inviteNowSubscribersUser: InviteNowSubscribersUser
+    let InviteNowSubscribersUser: InviteNowSubscribersUser
 
     struct InviteNowSubscribersUser: Encodable {
-        let langCode: String
-        let referenceName: String
-        let senderEmail: String
+        let LangCode: String
+        let ReferenceName: String
+        let SenderEmail: String
     }
 }
 
-/// Body for PUT api/v1/NowApp/UpdateStatus. Shape verified against the Eversense 365
-/// app (v8.4.0 US build). Removing a peer uses status = 2.
+/// Body for PUT api/v1/NowApp/UpdateStatus. Removing a peer uses Status = 2. The server
+/// currently accepts any body (contract inconclusive); PascalCase is used for
+/// consistency with Invite.
 struct NowAppUpdateStatusRequest: Encodable {
-    let status: Int
-    let followerEmail: String
+    let Status: Int
+    let FollowerEmail: String
 }
 
 /*
