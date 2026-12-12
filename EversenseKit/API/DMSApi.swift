@@ -47,7 +47,13 @@ enum DMSApi {
                 return .other("Could not create URL")
             }
 
-            return await doUploadRequest(cgmManager: cgmManager, method: "PUT", url: url, body: body)
+            return await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "PUT",
+                url: url,
+                body: body,
+                ecmsEnvelope: true
+            )
         }
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutAppValues") else {
@@ -55,7 +61,7 @@ enum DMSApi {
             return .other("Could not create URL")
         }
 
-        return await doUploadRequest(cgmManager: cgmManager, method: "POST", url: url, body: body)
+        return await doUploadRequest(cgmManager: cgmManager, method: "POST", url: url, body: body, ecmsEnvelope: false)
     }
 
     static func uploadCurrentValues(cgmManager: EversenseCGMManager, reading: CGMReading) async -> DMSUploadResult {
@@ -76,7 +82,13 @@ enum DMSApi {
                 return .other("Could not create URL")
             }
 
-            return await doUploadRequest(cgmManager: cgmManager, method: "PUT", url: url, body: body)
+            return await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "PUT",
+                url: url,
+                body: body,
+                ecmsEnvelope: true
+            )
         }
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutCurrentValues") else {
@@ -84,7 +96,7 @@ enum DMSApi {
             return .other("Could not create URL")
         }
 
-        return await doUploadRequest(cgmManager: cgmManager, method: "POST", url: url, body: body)
+        return await doUploadRequest(cgmManager: cgmManager, method: "POST", url: url, body: body, ecmsEnvelope: false)
     }
 
     static func uploadDeviceEvents(
@@ -131,7 +143,8 @@ enum DMSApi {
                 patientBytes: buildEmptyPatientBytes(),
                 alertBytes: buildAlertBytes(alerts: alerts, sensorId: cgmManager.state.sensorId),
                 algorithmVersion: cgmManager.state.is365 ? "10" : "1"
-            )
+            ),
+            ecmsEnvelope: false
         )
     }
 
@@ -140,7 +153,8 @@ enum DMSApi {
     /// keeps its pending batch for retry. Sub-requests without data are skipped: iOS
     /// does not collect patient events, thresholds/user settings or sensor metrics for
     /// DMS upload, so PatientEvents/Post, UserSettings/Upsert and SensorMetrics/Upsert
-    /// are intentionally not called.
+    /// are intentionally not called. The legacy offsetBytes (timezone offset) has no
+    /// ECMS destination and is dropped; transmitter timestamps are GMT.
     private static func uploadDeviceEventsViaECMS(
         cgmManager: EversenseCGMManager,
         ecmsUrl: String,
@@ -177,7 +191,7 @@ enum DMSApi {
                 )
             })
 
-            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: glucoseDataURL, body: body)
+            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: glucoseDataURL, body: body, ecmsEnvelope: true)
             if !result.isSuccess {
                 return result
             }
@@ -192,7 +206,7 @@ enum DMSApi {
                 )
             })
 
-            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: calibrationDataURL, body: body)
+            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: calibrationDataURL, body: body, ecmsEnvelope: true)
             if !result.isSuccess {
                 return result
             }
@@ -208,7 +222,7 @@ enum DMSApi {
                 )
             })
 
-            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: alertURL, body: body)
+            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: alertURL, body: body, ecmsEnvelope: true)
             if !result.isSuccess {
                 return result
             }
@@ -223,7 +237,8 @@ enum DMSApi {
                 deviceName: "Senseonics Transmitter",
                 deviceID: transmitterId,
                 FWVersion: version
-            )
+            ),
+            ecmsEnvelope: true
         )
         if !transmitterInfoResult.isSuccess {
             return transmitterInfoResult
@@ -236,7 +251,8 @@ enum DMSApi {
             body: UploadSensorInfoRequest(
                 SensorId: sensorId,
                 AlgorithmVersion: cgmManager.state.is365 ? "10" : "1"
-            )
+            ),
+            ecmsEnvelope: true
         )
         if !sensorInfoResult.isSuccess {
             return sensorInfoResult
@@ -278,7 +294,8 @@ enum DMSApi {
                     SensorId: cgmManager.state.sensorId.base64EncodedString(),
                     FWVersion: version
                 )
-            }
+            },
+            ecmsEnvelope: false
         )
     }
 
@@ -315,7 +332,8 @@ enum DMSApi {
                     SensorId: "0000000000000000",
                     FWVersion: version
                 )
-            }
+            },
+            ecmsEnvelope: false
         )
     }
 
@@ -353,11 +371,18 @@ enum DMSApi {
                     SensorId: cgmManager.state.sensorId.base64EncodedString(),
                     TransmitterId: transmitterId
                 )
-            }
+            },
+            ecmsEnvelope: false
         )
     }
 
-    private static func doUploadRequest(cgmManager: EversenseCGMManager, method: String, url: URL, body: any Codable) async -> DMSUploadResult {
+    private static func doUploadRequest(
+        cgmManager: EversenseCGMManager,
+        method: String,
+        url: URL,
+        body: any Codable,
+        ecmsEnvelope: Bool
+    ) async -> DMSUploadResult {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
             return .networkError("Not authenticated")
         }
@@ -375,16 +400,19 @@ enum DMSApi {
                     "Server response \(String(describing: url.pathComponents.last)): \((response as? HTTPURLResponse)?.statusCode ?? -1), data: \(String(data: data, encoding: .utf8) ?? "No data")"
                 )
 
-            return evaluate(data: data, response: response)
+            return evaluate(data: data, response: response, ecmsEnvelope: ecmsEnvelope)
         } catch {
             logger.error("Failed to \(String(describing: url.pathComponents.last)) logs: \(error.localizedDescription)")
             return .networkError(error.localizedDescription)
         }
     }
 
-    /// Classifies a DMS response. Only an HTTP 2xx without an explicit failure flag is accepted;
-    /// anything else keeps the caller's pending batch intact so it can be retried.
-    private static func evaluate(data: Data, response: URLResponse) -> DMSUploadResult {
+    /// Classifies a DMS response. Non-2xx is always rejected. ECMS calls additionally
+    /// honor the envelope's `success` flag: a 2xx carrying `success: false` is a
+    /// business rejection and must not be masked as success. Legacy responses use
+    /// plain HTTP status only. Failures keep the caller's pending batch intact so it
+    /// can be retried.
+    private static func evaluate(data: Data, response: URLResponse, ecmsEnvelope: Bool) -> DMSUploadResult {
         guard let http = response as? HTTPURLResponse else {
             return .networkError("Invalid response type")
         }
@@ -392,6 +420,17 @@ enum DMSApi {
         let body = String(data: data, encoding: .utf8) ?? "No data"
         guard (200 ..< 300).contains(http.statusCode) else {
             return .rejected("HTTP \(http.statusCode): \(body)")
+        }
+
+        guard ecmsEnvelope, let envelope = try? JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data) else {
+            return .success
+        }
+
+        guard envelope.success != false else {
+            let reasons = (envelope.errors ?? []).map(\.summary).filter { !$0.isEmpty }
+            let message = reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")
+            logger.error("ECMS rejected request: \(message) (response: \(body))")
+            return .rejected(message)
         }
 
         return .success
