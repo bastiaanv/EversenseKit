@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LoopKit
 import UIKit
@@ -265,11 +266,6 @@ enum DMSApi {
         cgmManager: EversenseCGMManager,
         batteryLogs: [BatteryReadings]
     ) async -> DMSUploadResult {
-        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostBatteryLogs") else {
-            logger.error("Could not create URL...")
-            return .other("Could not create URL")
-        }
-
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
             return .other("transmitterId is nil")
@@ -278,6 +274,36 @@ enum DMSApi {
         guard let version = cgmManager.state.version else {
             logger.error("version is nil")
             return .other("version is nil")
+        }
+
+        // US wraps the log array with TransmitterSNo/MD5Hash per the ECMS schema;
+        // OUS keeps the legacy bare-array body on the legacy diagnostic host.
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            let entries = batteryLogs.map {
+                BatteryLogEntry(
+                    BatteryLogs: $0.value.base64EncodedString(),
+                    FWVersion: version,
+                    TransmitterId: transmitterId,
+                    Timestamp: dateFormatter.string(from: $0.datetime),
+                    CurrentGlucoseDateTime: nil,
+                    CurrentGlucoseValue: nil,
+                    SensorId: cgmManager.state.sensorId.base64EncodedString()
+                )
+            }
+
+            return await uploadECMSDiagnosticLogs(
+                cgmManager: cgmManager,
+                ecmsUrl: ecmsUrl,
+                endpoint: "PostBatteryLogs",
+                entries: entries
+            ) { md5Hash in
+                BatteryLogsRequest(BatteryLogs: entries, TransmitterSNo: transmitterId, MD5Hash: md5Hash)
+            }
+        }
+
+        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostBatteryLogs") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
         }
 
         return await doUploadRequest(
@@ -303,11 +329,6 @@ enum DMSApi {
         cgmManager: EversenseCGMManager,
         essentailLogs: [CGMReading]
     ) async -> DMSUploadResult {
-        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostEssentialLogs") else {
-            logger.error("Could not create URL...")
-            return .other("Could not create URL")
-        }
-
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
             return .other("transmitterId is nil")
@@ -316,6 +337,36 @@ enum DMSApi {
         guard let version = cgmManager.state.version else {
             logger.error("version is nil")
             return .other("version is nil")
+        }
+
+        // US wraps the log array with TransmitterSNo/MD5Hash per the ECMS schema;
+        // OUS keeps the legacy bare-array body on the legacy diagnostic host.
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            let entries = essentailLogs.map {
+                EssentialLogEntry(
+                    EssentialLog: $0.raw,
+                    FWVersion: version,
+                    TransmitterId: transmitterId,
+                    Timestamp: dateFormatter.string(from: Date.now),
+                    CurrentGlucoseDateTime: dateFormatter.string(from: $0.datetime),
+                    CurrentGlucoseValue: Int($0.glucoseInMgDl),
+                    SensorId: "0000000000000000"
+                )
+            }
+
+            return await uploadECMSDiagnosticLogs(
+                cgmManager: cgmManager,
+                ecmsUrl: ecmsUrl,
+                endpoint: "PostEssentialLogs",
+                entries: entries
+            ) { md5Hash in
+                EssentialLogsRequest(EssentialLogs: entries, TransmitterSNo: transmitterId, MD5Hash: md5Hash)
+            }
+        }
+
+        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostEssentialLogs") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
         }
 
         return await doUploadRequest(
@@ -341,11 +392,6 @@ enum DMSApi {
         cgmManager: EversenseCGMManager,
         rawGlucoseLogs: [RawGlucoseReading]
     ) async -> DMSUploadResult {
-        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostAlgorithmLogs") else {
-            logger.error("Could not create URL...")
-            return .other("Could not create URL")
-        }
-
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
             return .other("transmitterId is nil")
@@ -354,6 +400,36 @@ enum DMSApi {
         guard let version = cgmManager.state.version else {
             logger.error("version is nil")
             return .other("version is nil")
+        }
+
+        // US wraps the log array with TransmitterSNo/MD5Hash per the ECMS schema;
+        // OUS keeps the legacy bare-array body on the legacy diagnostic host.
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            let entries = rawGlucoseLogs.map {
+                AlgorithmLogEntry(
+                    AlgoLogs: $0.algoLog,
+                    FWVersion: version,
+                    TransmitterId: transmitterId,
+                    Timestamp: dateFormatter.string(from: Date.now),
+                    CurrentGlucoseDateTime: dateFormatter.string(from: $0.datetime),
+                    CurrentGlucoseValue: 0, // the legacy algorithm log carried a fixed 0
+                    SensorId: cgmManager.state.sensorId.base64EncodedString()
+                )
+            }
+
+            return await uploadECMSDiagnosticLogs(
+                cgmManager: cgmManager,
+                ecmsUrl: ecmsUrl,
+                endpoint: "PostAlgorithmLogs",
+                entries: entries
+            ) { md5Hash in
+                AlgorithmLogsRequest(AlgorithmLogs: entries, TransmitterSNo: transmitterId, MD5Hash: md5Hash)
+            }
+        }
+
+        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostAlgorithmLogs") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
         }
 
         return await doUploadRequest(
@@ -374,6 +450,49 @@ enum DMSApi {
             },
             ecmsEnvelope: false
         )
+    }
+
+    /// POSTs an ECMS diagnostic log batch (US only). The wrapper's MD5Hash is the MD5
+    /// hex digest of the compact JSON of the log array.
+    ///
+    /// TODO(UNVERIFIED): the MD5Hash recipe is a best guess — 25 black-box variants
+    /// failed against production, so the server likely canonicalizes differently.
+    /// Expect rejections until the recipe is confirmed; they now surface as .rejected
+    /// instead of being masked.
+    private static func uploadECMSDiagnosticLogs<Entry: Encodable, Body: Codable>(
+        cgmManager: EversenseCGMManager,
+        ecmsUrl: String,
+        endpoint: String,
+        entries: [Entry],
+        makeBody: (String) -> Body
+    ) async -> DMSUploadResult {
+        guard let url = URL(string: "\(ecmsUrl)api/v1/DiagnosticLog/\(endpoint)") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
+        let md5Hash: String
+        do {
+            md5Hash = try md5Hex(of: entries)
+        } catch {
+            logger.error("Failed to encode diagnostic logs for hashing: \(error.localizedDescription)")
+            return .other(error.localizedDescription)
+        }
+
+        return await doUploadRequest(
+            cgmManager: cgmManager,
+            method: "POST",
+            url: url,
+            body: makeBody(md5Hash),
+            ecmsEnvelope: true
+        )
+    }
+
+    /// Lowercase-hex MD5 of the compact JSON encoding of `value`.
+    private static func md5Hex(of value: any Encodable) throws -> String {
+        Insecure.MD5.hash(data: try JSONEncoder().encode(value))
+            .map { String(format: "%02x", $0) }
+            .joined()
     }
 
     private static func doUploadRequest(
