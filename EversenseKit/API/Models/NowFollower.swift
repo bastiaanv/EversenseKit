@@ -11,6 +11,55 @@ struct NowFollowerUI: Identifiable {
     let isPending: Bool
 }
 
+/// Peer object returned by the ECMS NowApp endpoints (Eversense 365 app v8.4.0 US build).
+/// Field names are lowerCamelCase; only the fields the UI needs are decoded.
+struct NowUser: Codable {
+    let email: String
+    let firstName: String?
+    let lastName: String?
+    let nickname: String?
+    let userName: String?
+
+    /// Display name for the UI. Precedence: full name (firstName + lastName), then
+    /// nickname, then userName, then email as a defensive last resort.
+    var referenceName: String {
+        let fullName = [firstName, lastName]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        if !fullName.isEmpty {
+            return fullName
+        }
+        if let nickname, !nickname.isEmpty {
+            return nickname
+        }
+        if let userName, !userName.isEmpty {
+            return userName
+        }
+        return email
+    }
+}
+
+/// Body for PUT api/v1/NowApp/Invite. Shape verified against the Eversense 365 app
+/// (v8.4.0 US build).
+struct NowAppInviteRequest: Encodable {
+    let inviteNowSubscribersUser: InviteNowSubscribersUser
+
+    struct InviteNowSubscribersUser: Encodable {
+        let langCode: String
+        let referenceName: String
+        let senderEmail: String
+    }
+}
+
+/// Body for PUT api/v1/NowApp/UpdateStatus. Shape verified against the Eversense 365
+/// app (v8.4.0 US build). Removing a peer uses status = 2.
+struct NowAppUpdateStatusRequest: Encodable {
+    let status: Int
+    let followerEmail: String
+}
+
 /*
  {
      "UserID": 31582068,

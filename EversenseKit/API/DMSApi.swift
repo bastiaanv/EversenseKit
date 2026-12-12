@@ -256,6 +256,55 @@ enum DMSApi {
             return []
         }
 
+        // US lists peers through the ECMS NowApp endpoints; OUS keeps the legacy care
+        // endpoints until its ECMS migration is available (see EversenseApiZone.ecmsUrl).
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            return await getNowAppFollowers(token: token, ecmsUrl: ecmsUrl)
+        }
+
+        return await getLegacyFollowers(cgmManager: cgmManager, token: token)
+    }
+
+    private static func getNowAppFollowers(token: String, ecmsUrl: String) async -> [NowFollowerUI] {
+        do {
+            guard
+                let urlActive = URL(string: "\(ecmsUrl)api/v1/NowApp/GetActiveNowUserList"),
+                let urlPending = URL(string: "\(ecmsUrl)api/v1/NowApp/GetPendingNowUserList")
+            else {
+                logger.error("Could not create NowApp URL...")
+                return []
+            }
+
+            // ECMS responses are envelope-wrapped; the peer list is in the payload.
+            let activeData = try await authorizedGET(url: urlActive, token: token)
+            let pendingData = try await authorizedGET(url: urlPending, token: token)
+
+            let active = try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: activeData)
+            let pending = try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: pendingData)
+
+            let followers = (active.data ?? []).map {
+                NowFollowerUI(
+                    FollowerEmail: $0.email,
+                    ReferenceName: $0.referenceName,
+                    isPending: false
+                )
+            }
+            let pendingFollowers = (pending.data ?? []).map {
+                NowFollowerUI(
+                    FollowerEmail: $0.email,
+                    ReferenceName: $0.referenceName,
+                    isPending: true
+                )
+            }
+
+            return followers + pendingFollowers
+        } catch {
+            logger.error("Failed to get NowApp followers: \(error.localizedDescription)")
+            return []
+        }
+    }
+
+    private static func getLegacyFollowers(cgmManager: EversenseCGMManager, token: String) async -> [NowFollowerUI] {
         do {
             guard let urlFollowers = URL(string: "\(cgmManager.state.apiZone.careUrl)GetMyFollowerPatientList") else {
                 logger.error("Could not create follower URL...")
@@ -268,31 +317,8 @@ enum DMSApi {
                 return []
             }
 
-            var requestFollower = URLRequest(url: urlFollowers)
-            requestFollower.httpMethod = "GET"
-            requestFollower.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-            let (dataFollower, responseFollower) = try await URLSession.shared.data(for: requestFollower)
-            guard let responseFollower = responseFollower as? HTTPURLResponse, responseFollower.statusCode < 400 else {
-                let message =
-                    "Got invalid response from GetMyFollowerPatientList: \((responseFollower as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: dataFollower, encoding: .utf8) ?? "No data")"
-
-                logger.error(message)
-                return []
-            }
-
-            var requestPending = URLRequest(url: urlPending)
-            requestPending.httpMethod = "GET"
-            requestPending.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-            let (dataPending, responsePending) = try await URLSession.shared.data(for: requestPending)
-            guard let responsePending = responsePending as? HTTPURLResponse, responsePending.statusCode < 400 else {
-                let message =
-                    "Got invalid response from GetMyFollowerPatientList: \((responsePending as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: dataPending, encoding: .utf8) ?? "No data")"
-
-                logger.error(message)
-                return []
-            }
+            let dataFollower = try await authorizedGET(url: urlFollowers, token: token)
+            let dataPending = try await authorizedGET(url: urlPending, token: token)
 
             let followers = (try JSONDecoder().decode([NowFollower].self, from: dataFollower)).map {
                 NowFollowerUI(
@@ -321,6 +347,29 @@ enum DMSApi {
             return
         }
 
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard let url = URL(string: "\(ecmsUrl)api/v1/NowApp/Invite") else {
+                logger.error("Could not create URL...")
+                return
+            }
+
+            await doAuthorizedRequest(
+                method: "PUT",
+                url: url,
+                token: token,
+                body: NowAppInviteRequest(
+                    inviteNowSubscribersUser: .init(
+                        langCode: "en",
+                        referenceName: fullName,
+                        senderEmail: email
+                    )
+                ),
+                errorContext: "NowApp/Invite"
+            )
+            return
+        }
+
+        // OUS: legacy care endpoint (see EversenseApiZone.ecmsUrl).
         guard let url =
             URL(
                 string: "\(cgmManager.state.apiZone.careUrl)PutVerificationCode_V2?SenderEmail=\(email)&ReferenceName=\(fullName)&LangCode=en"
@@ -330,23 +379,7 @@ enum DMSApi {
             return
         }
 
-        do {
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let response = response as? HTTPURLResponse, response.statusCode < 400 else {
-                let message =
-                    "Got invalid response from PutVerificationCode_V2: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
-
-                logger.error(message)
-                return
-            }
-
-        } catch {
-            logger.error("Failed to invite follower: \(error.localizedDescription)")
-        }
+        await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "PutVerificationCode_V2")
     }
 
     public static func removeFollower(cgmManager: EversenseCGMManager, email: String) async {
@@ -354,28 +387,73 @@ enum DMSApi {
             return
         }
 
+        // Removing a peer is an UpdateStatus with status = 2, on both the legacy and
+        // the ECMS NowApp API.
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard let url = URL(string: "\(ecmsUrl)api/v1/NowApp/UpdateStatus") else {
+                logger.error("Could not create URL...")
+                return
+            }
+
+            await doAuthorizedRequest(
+                method: "PUT",
+                url: url,
+                token: token,
+                body: NowAppUpdateStatusRequest(status: 2, followerEmail: email),
+                errorContext: "NowApp/UpdateStatus"
+            )
+            return
+        }
+
+        // OUS: legacy care endpoint (see EversenseApiZone.ecmsUrl).
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)UpdateStatus?FollowerEmail=\(email)&Status=2")
         else {
             logger.error("Could not create URL...")
             return
         }
 
+        await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "UpdateStatus")
+    }
+
+    private static func authorizedGET(url: URL, token: String) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode < 400 else {
+            let message =
+                "Got invalid response from \(url.lastPathComponent): \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
+
+            logger.error(message)
+            throw URLError(.badServerResponse)
+        }
+
+        return data
+    }
+
+    private static func doAuthorizedRequest(method: String, url: URL, token: String, body: (any Encodable)?, errorContext: String) async {
         do {
             var request = URLRequest(url: url)
-            request.httpMethod = "POST"
+            request.httpMethod = method
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+            if let body {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONEncoder().encode(body)
+            }
 
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode < 400 else {
                 let message =
-                    "Got invalid response from UpdateStatus: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
+                    "Got invalid response from \(errorContext): \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
 
                 logger.error(message)
                 return
             }
 
         } catch {
-            logger.error("Failed to update followers: \(error.localizedDescription)")
+            logger.error("Failed to \(errorContext): \(error.localizedDescription)")
         }
     }
 
