@@ -430,14 +430,14 @@ enum DMSApi {
 
             let followers = (active.data ?? []).map {
                 NowFollowerUI(
-                    FollowerEmail: $0.email,
+                    FollowerEmail: $0.followerEmail,
                     ReferenceName: $0.referenceName,
                     isPending: false
                 )
             }
             let pendingFollowers = (pending.data ?? []).map {
                 NowFollowerUI(
-                    FollowerEmail: $0.email,
+                    FollowerEmail: $0.followerEmail,
                     ReferenceName: $0.referenceName,
                     isPending: true
                 )

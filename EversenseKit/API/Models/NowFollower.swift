@@ -11,18 +11,40 @@ struct NowFollowerUI: Identifiable {
     let isPending: Bool
 }
 
-/// Peer object returned by the ECMS NowApp endpoints (Eversense 365 app v8.4.0 US build).
-/// Field names are lowerCamelCase; only the fields the UI needs are decoded.
+/// Peer object returned by the ECMS NowApp endpoints. Field names are lowerCamelCase,
+/// live-verified against US production; fields the UI does not use are not decoded.
 struct NowUser: Codable {
-    let email: String
+    let followerEmail: String
+    let status: Int
     let firstName: String?
     let lastName: String?
-    let nickname: String?
     let userName: String?
+    let nickname: String?
+    let profilePic: String?
+    let invitationDate: String?
+    let acceptedDate: String?
+    let removedDate: String?
+    let otherInfo: String?
 
-    /// Display name for the UI. Precedence: full name (firstName + lastName), then
-    /// nickname, then userName, then email as a defensive last resort.
+    /// Server-provided display name (JSON key `referenceName`). Stored under a distinct
+    /// name because `referenceName` below is the UI-facing computed property.
+    let serverReferenceName: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case followerEmail, status, firstName, lastName, userName, nickname
+        case profilePic, invitationDate, acceptedDate, removedDate, otherInfo
+        case serverReferenceName = "referenceName"
+    }
+
+    /// Display name for the UI. Precedence: server-provided `referenceName` (a real
+    /// server field) first, then full name (firstName + lastName), then nickname
+    /// (absent server-side today; kept defensively), then userName, then followerEmail
+    /// as a last resort.
     var referenceName: String {
+        if let serverReferenceName, !serverReferenceName.isEmpty {
+            return serverReferenceName
+        }
+
         let fullName = [firstName, lastName]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
@@ -37,7 +59,7 @@ struct NowUser: Codable {
         if let userName, !userName.isEmpty {
             return userName
         }
-        return email
+        return followerEmail
     }
 }
 
