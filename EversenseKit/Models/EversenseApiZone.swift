@@ -2,6 +2,8 @@ public enum EversenseApiZone: UInt8 {
     case US = 1
     case OutsideUS = 2
 
+    private static let usEcmsBaseUrl = "https://usecmapi.eversensedms.com/ecmsmobileappapi/"
+
     var label: String {
         switch self {
         case .US: return String(localized: "US", comment: "us label apizone")
@@ -15,6 +17,20 @@ public enum EversenseApiZone: UInt8 {
             return "https://usapialpha.eversensedms.com/api/care/"
         case .OutsideUS:
             return "https://ousalphaapiservices.eversensedms.com/api/care/"
+        }
+    }
+
+    /// ECMS REST base for the current-generation DMS API (Eversense 365 app).
+    /// nil for Outside-US: that zone keeps the legacy care/diagnostic endpoints until an
+    /// OUS ECMS host is available (see TODO on OutsideUS below).
+    var ecmsUrl: String? {
+        switch self {
+        case .US:
+            return Self.usEcmsBaseUrl
+        case .OutsideUS:
+            // TODO: migrate OUS to its ECMS host once the URL is confirmed; do not point
+            // OUS at the US ECMS base.
+            return nil
         }
     }
 
