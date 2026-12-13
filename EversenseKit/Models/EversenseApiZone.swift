@@ -20,16 +20,12 @@ public enum EversenseApiZone: UInt8 {
         }
     }
 
-    /// ECMS REST base for the current-generation DMS API (Eversense 365 app).
-    /// nil for Outside-US: that zone keeps the legacy care/diagnostic endpoints until an
-    /// OUS ECMS host is available (see TODO on OutsideUS below).
     var ecmsUrl: String? {
         switch self {
         case .US:
             return Self.usEcmsBaseUrl
         case .OutsideUS:
-            // TODO: migrate OUS to its ECMS host once the URL is confirmed; do not point
-            // OUS at the US ECMS base.
+            // TODO: OUS ECMS host pending availability
             return nil
         }
     }

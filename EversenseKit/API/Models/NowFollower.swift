@@ -11,8 +11,6 @@ struct NowFollowerUI: Identifiable {
     let isPending: Bool
 }
 
-/// Peer object returned by the ECMS NowApp endpoints. Field names are lowerCamelCase,
-/// live-verified against US production; fields the UI does not use are not decoded.
 struct NowUser: Codable {
     let followerEmail: String
     let status: Int
@@ -26,8 +24,6 @@ struct NowUser: Codable {
     let removedDate: String?
     let otherInfo: String?
 
-    /// Server-provided display name (JSON key `referenceName`). Stored under a distinct
-    /// name because `referenceName` below is the UI-facing computed property.
     let serverReferenceName: String?
 
     private enum CodingKeys: String, CodingKey {
@@ -36,10 +32,6 @@ struct NowUser: Codable {
         case serverReferenceName = "referenceName"
     }
 
-    /// Display name for the UI. Precedence: server-provided `referenceName` (a real
-    /// server field) first, then full name (firstName + lastName), then nickname
-    /// (absent server-side today; kept defensively), then userName, then followerEmail
-    /// as a last resort.
     var referenceName: String {
         if let serverReferenceName, !serverReferenceName.isEmpty {
             return serverReferenceName
@@ -63,8 +55,6 @@ struct NowUser: Codable {
     }
 }
 
-/// Body for PUT api/v1/NowApp/Invite. Live-verified against US production: a camelCase
-/// body gets HTTP 500, the PascalCase casing below is required.
 struct NowAppInviteRequest: Encodable {
     let InviteNowSubscribersUser: InviteNowSubscribersUser
 
@@ -75,9 +65,6 @@ struct NowAppInviteRequest: Encodable {
     }
 }
 
-/// Body for PUT api/v1/NowApp/UpdateStatus. Removing a peer uses Status = 2. The server
-/// currently accepts any body (contract inconclusive); PascalCase is used for
-/// consistency with Invite.
 struct NowAppUpdateStatusRequest: Encodable {
     let Status: Int
     let FollowerEmail: String

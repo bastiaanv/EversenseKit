@@ -40,8 +40,6 @@ enum DMSApi {
             AutoSync: 0
         )
 
-        // US uses the ECMS App Upsert endpoint; OUS keeps the legacy care endpoint
-        // until its ECMS migration is available (see EversenseApiZone.ecmsUrl).
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             guard let url = URL(string: "\(ecmsUrl)api/v1/App/Upsert") else {
                 logger.error("Could not create URL...")
@@ -75,8 +73,6 @@ enum DMSApi {
             IsTransmitterConnected: true
         )
 
-        // US uses the ECMS CurrentGlucoseValues Upsert endpoint; OUS keeps the legacy
-        // care endpoint until its ECMS migration is available (see EversenseApiZone.ecmsUrl).
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             guard let url = URL(string: "\(ecmsUrl)api/v1/CurrentGlucoseValues/Upsert") else {
                 logger.error("Could not create URL...")
@@ -111,9 +107,6 @@ enum DMSApi {
             return .other("transmitterId is nil")
         }
 
-        // US: ECMS splits device events into per-type JSON endpoints. OUS keeps the
-        // legacy PutDeviceEvents byte-packet endpoint until its ECMS migration is
-        // available (see EversenseApiZone.ecmsUrl).
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             return await uploadDeviceEventsViaECMS(
                 cgmManager: cgmManager,
@@ -149,13 +142,6 @@ enum DMSApi {
         )
     }
 
-    /// Issues the ECMS per-type upload endpoints for a device-events batch. Succeeds
-    /// only if every sub-request succeeds; the first failure is returned so the caller
-    /// keeps its pending batch for retry. Sub-requests without data are skipped: iOS
-    /// does not collect patient events, thresholds/user settings or sensor metrics for
-    /// DMS upload, so PatientEvents/Post, UserSettings/Upsert and SensorMetrics/Upsert
-    /// are intentionally not called. The legacy offsetBytes (timezone offset) has no
-    /// ECMS destination and is dropped; transmitter timestamps are GMT.
     private static func uploadDeviceEventsViaECMS(
         cgmManager: EversenseCGMManager,
         ecmsUrl: String,
@@ -209,7 +195,7 @@ enum DMSApi {
                 UploadCalibrationDataRequest.CalibrationDataEntry(
                     EventDate: dateFormatter.string(from: $0.datetime),
                     GlucoseValue: Int($0.glucoseInMgDl),
-                    EventTypeId: 10 // Calibration; the model has no manual-vs-automatic distinction
+                    EventTypeId: 10
                 )
             }
 
@@ -304,8 +290,6 @@ enum DMSApi {
             return .other("version is nil")
         }
 
-        // US wraps the log array with TransmitterSNo/MD5Hash per the ECMS schema;
-        // OUS keeps the legacy bare-array body on the legacy diagnostic host.
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             let entries = batteryLogs.map {
                 BatteryLogEntry(
@@ -367,8 +351,6 @@ enum DMSApi {
             return .other("version is nil")
         }
 
-        // US wraps the log array with TransmitterSNo/MD5Hash per the ECMS schema;
-        // OUS keeps the legacy bare-array body on the legacy diagnostic host.
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             let entries = essentailLogs.map {
                 EssentialLogEntry(
@@ -430,8 +412,6 @@ enum DMSApi {
             return .other("version is nil")
         }
 
-        // US wraps the log array with TransmitterSNo/MD5Hash per the ECMS schema;
-        // OUS keeps the legacy bare-array body on the legacy diagnostic host.
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             let entries = rawGlucoseLogs.map {
                 AlgorithmLogEntry(
@@ -440,7 +420,7 @@ enum DMSApi {
                     TransmitterId: transmitterId,
                     Timestamp: dateFormatter.string(from: Date.now),
                     CurrentGlucoseDateTime: dateFormatter.string(from: $0.datetime),
-                    CurrentGlucoseValue: 0, // the legacy algorithm log carried a fixed 0
+                    CurrentGlucoseValue: 0,
                     SensorId: cgmManager.state.sensorId.base64EncodedString()
                 )
             }
@@ -480,15 +460,6 @@ enum DMSApi {
         )
     }
 
-    /// POSTs an ECMS diagnostic log batch (US only). The wrapper's MD5Hash is the MD5
-    /// hex digest of the compact JSON of the log array.
-    ///
-    /// TODO(UNVERIFIED): the MD5Hash recipe (also used for GlucoseData, CalibrationData
-    /// and Alert bodies) is a best guess — recipe unverified; the server rejects all
-    /// MD5-gated uploads until confirmed (production probe: 25+ variants failed, so it
-    /// likely canonicalizes differently). Field-level validation on the clinical
-    /// endpoints only runs after the hash check, so their item schemas are UNVERIFIED
-    /// as well. Rejections surface as .rejected instead of being masked.
     private static func uploadECMSDiagnosticLogs<Entry: Encodable, Body: Codable>(
         cgmManager: EversenseCGMManager,
         ecmsUrl: String,
@@ -518,7 +489,7 @@ enum DMSApi {
         )
     }
 
-    /// Lowercase-hex MD5 of the compact JSON encoding of `value`.
+    // TODO(UNVERIFIED): MD5Hash recipe unconfirmed; server rejects until resolved
     private static func md5Hex(of value: any Encodable) throws -> String {
         Insecure.MD5.hash(data: try JSONEncoder().encode(value))
             .map { String(format: "%02x", $0) }
@@ -556,11 +527,8 @@ enum DMSApi {
         }
     }
 
-    /// Classifies a DMS response. Non-2xx is always rejected. ECMS calls additionally
-    /// honor the envelope's `success` flag: a 2xx carrying `success: false` is a
-    /// business rejection and must not be masked as success. Legacy responses use
-    /// plain HTTP status only. Failures keep the caller's pending batch intact so it
-    /// can be retried.
+    /// Classifies a DMS response. Only an HTTP 2xx without an explicit failure flag is accepted;
+    /// anything else keeps the caller's pending batch intact so it can be retried.
     private static func evaluate(data: Data, response: URLResponse, ecmsEnvelope: Bool) -> DMSUploadResult {
         guard let http = response as? HTTPURLResponse else {
             return .networkError("Invalid response type")
@@ -590,8 +558,6 @@ enum DMSApi {
             return []
         }
 
-        // US lists peers through the ECMS NowApp endpoints; OUS keeps the legacy care
-        // endpoints until its ECMS migration is available (see EversenseApiZone.ecmsUrl).
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             return await getNowAppFollowers(token: token, ecmsUrl: ecmsUrl)
         }
@@ -609,7 +575,6 @@ enum DMSApi {
                 return []
             }
 
-            // ECMS responses are envelope-wrapped; the peer list is in the payload.
             let activeData = try await authorizedGET(url: urlActive, token: token)
             let pendingData = try await authorizedGET(url: urlPending, token: token)
 
@@ -703,7 +668,6 @@ enum DMSApi {
             return
         }
 
-        // OUS: legacy care endpoint (see EversenseApiZone.ecmsUrl).
         guard let url =
             URL(
                 string: "\(cgmManager.state.apiZone.careUrl)PutVerificationCode_V2?SenderEmail=\(email)&ReferenceName=\(fullName)&LangCode=en"
@@ -721,8 +685,6 @@ enum DMSApi {
             return
         }
 
-        // Removing a peer is an UpdateStatus with status = 2, on both the legacy and
-        // the ECMS NowApp API.
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             guard let url = URL(string: "\(ecmsUrl)api/v1/NowApp/UpdateStatus") else {
                 logger.error("Could not create URL...")
@@ -739,7 +701,6 @@ enum DMSApi {
             return
         }
 
-        // OUS: legacy care endpoint (see EversenseApiZone.ecmsUrl).
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)UpdateStatus?FollowerEmail=\(email)&Status=2")
         else {
             logger.error("Could not create URL...")
