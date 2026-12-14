@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import LoopKit
 import UIKit
@@ -169,67 +168,71 @@ enum DMSApi {
         let sensorId = cgmManager.state.sensorId.base64EncodedString()
 
         if !readings.isEmpty {
-            let entries = readings.map {
-                UploadGlucoseDataRequest.GlucoseDataEntry(
-                    EventDate: dateFormatter.string(from: $0.datetime),
-                    GlucoseValue: Int($0.glucoseInMgDl),
-                    SensorId: sensorId
-                )
+            let items: [[ECMSCanonicalField]] = readings.enumerated().map { index, reading in
+                [
+                    ("recordNumber", .int(index + 1)),
+                    ("eventDate", .string(dateFormatter.string(from: reading.datetime))),
+                    ("value", .int(Int(reading.glucoseInMgDl)))
+                ]
             }
 
-            guard let md5Hash = try? md5Hex(of: entries) else {
-                logger.error("Could not hash glucose data...")
-                return .other("Could not hash glucose data")
-            }
-
-            let body = UploadGlucoseDataRequest(GlucoseData: entries, TransmitterSNo: transmitterId, MD5Hash: md5Hash)
-
-            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: glucoseDataURL, body: body, ecmsEnvelope: true)
+            // TODO: unit omitted from glucoseData/calibrationData wrappers — no iOS source for the app's unit int.
+            let result = await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "POST",
+                url: glucoseDataURL,
+                body: ecmsBody(arrayKey: "glucoseData", items: items, transmitterId: transmitterId),
+                ecmsEnvelope: true
+            )
             if !result.isSuccess {
                 return result
             }
         }
 
         if !calibrations.isEmpty {
-            let entries = calibrations.map {
-                UploadCalibrationDataRequest.CalibrationDataEntry(
-                    EventDate: dateFormatter.string(from: $0.datetime),
-                    GlucoseValue: Int($0.glucoseInMgDl),
-                    EventTypeId: 10
-                )
+            let items: [[ECMSCanonicalField]] = calibrations.enumerated().map { index, calibration in
+                [
+                    ("recordNumber", .int(index + 1)),
+                    ("eventDate", .string(dateFormatter.string(from: calibration.datetime))),
+                    ("value", .int(Int(calibration.glucoseInMgDl))),
+                    ("eventTypeId", .int(10)),
+                    ("flags", .null),
+                    ("meterIdentifier", .null)
+                ]
             }
 
-            guard let md5Hash = try? md5Hex(of: entries) else {
-                logger.error("Could not hash calibration data...")
-                return .other("Could not hash calibration data")
-            }
-
-            let body = UploadCalibrationDataRequest(CalibrationData: entries, MD5Hash: md5Hash)
-
-            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: calibrationDataURL, body: body, ecmsEnvelope: true)
+            let result = await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "POST",
+                url: calibrationDataURL,
+                body: ecmsBody(arrayKey: "calibrationData", items: items, transmitterId: transmitterId),
+                ecmsEnvelope: true
+            )
             if !result.isSuccess {
                 return result
             }
         }
 
         if !alerts.isEmpty {
-            let entries = alerts.map {
-                UploadAlertRequest.AlertEntry(
-                    AlertName: $0.code.title,
-                    DateTime: dateFormatter.string(from: $0.datetime),
-                    AlertNumber: Int($0.code.dmsCode),
-                    GlucoseValue: Int($0.glucoseInMgDl)
-                )
+            let items: [[ECMSCanonicalField]] = alerts.enumerated().map { index, alert in
+                [
+                    ("alertName", .string(alert.code.title)),
+                    ("alertNumber", .string(String(alert.code.dmsCode))),
+                    ("metaData", .null),
+                    ("dateTime", .string(dateFormatter.string(from: alert.datetime))),
+                    ("currentPhase", .null),
+                    ("rawTypeId", .null),
+                    ("rawData", .null)
+                ]
             }
 
-            guard let md5Hash = try? md5Hex(of: entries) else {
-                logger.error("Could not hash alert data...")
-                return .other("Could not hash alert data")
-            }
-
-            let body = UploadAlertRequest(AlertData: entries, MD5Hash: md5Hash)
-
-            let result = await doUploadRequest(cgmManager: cgmManager, method: "POST", url: alertURL, body: body, ecmsEnvelope: true)
+            let result = await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "POST",
+                url: alertURL,
+                body: ecmsBody(arrayKey: "alertData", items: items, transmitterId: transmitterId),
+                ecmsEnvelope: true
+            )
             if !result.isSuccess {
                 return result
             }
@@ -291,26 +294,22 @@ enum DMSApi {
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
-            let entries = batteryLogs.map {
-                BatteryLogEntry(
-                    BatteryLogs: $0.value.base64EncodedString(),
-                    FWVersion: version,
-                    TransmitterId: transmitterId,
-                    Timestamp: dateFormatter.string(from: $0.datetime),
-                    CurrentGlucoseDateTime: nil,
-                    CurrentGlucoseValue: nil,
-                    SensorId: cgmManager.state.sensorId.base64EncodedString()
-                )
+            let items: [[ECMSCanonicalField]] = batteryLogs.enumerated().map { index, log in
+                [
+                    ("recordNumber", .int(index + 1)),
+                    ("fwVersion", .string(version)),
+                    ("txTimestamp", .string(dateFormatter.string(from: log.datetime))),
+                    ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
+                    ("batteryLogs", .string(log.value.base64EncodedString()))
+                ]
             }
 
             return await uploadECMSDiagnosticLogs(
                 cgmManager: cgmManager,
                 ecmsUrl: ecmsUrl,
                 endpoint: "PostBatteryLogs",
-                entries: entries
-            ) { md5Hash in
-                BatteryLogsRequest(BatteryLogs: entries, TransmitterSNo: transmitterId, MD5Hash: md5Hash)
-            }
+                body: ecmsBody(arrayKey: "batteryLogs", items: items, transmitterId: transmitterId)
+            )
         }
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostBatteryLogs") else {
@@ -352,26 +351,23 @@ enum DMSApi {
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
-            let entries = essentailLogs.map {
-                EssentialLogEntry(
-                    EssentialLog: $0.raw,
-                    FWVersion: version,
-                    TransmitterId: transmitterId,
-                    Timestamp: dateFormatter.string(from: Date.now),
-                    CurrentGlucoseDateTime: dateFormatter.string(from: $0.datetime),
-                    CurrentGlucoseValue: Int($0.glucoseInMgDl),
-                    SensorId: "0000000000000000"
-                )
+            let items: [[ECMSCanonicalField]] = essentailLogs.enumerated().map { index, log in
+                [
+                    ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
+                    ("recordNumber", .int(index + 1)),
+                    ("glucoseValue", .int(Int(log.glucoseInMgDl))),
+                    ("glucoseDateTime", .string(dateFormatter.string(from: log.datetime))),
+                    ("fwVersion", .string(version)),
+                    ("essentialLog", .string(log.raw))
+                ]
             }
 
             return await uploadECMSDiagnosticLogs(
                 cgmManager: cgmManager,
                 ecmsUrl: ecmsUrl,
                 endpoint: "PostEssentialLogs",
-                entries: entries
-            ) { md5Hash in
-                EssentialLogsRequest(EssentialLogs: entries, TransmitterSNo: transmitterId, MD5Hash: md5Hash)
-            }
+                body: ecmsBody(arrayKey: "essentialLogs", items: items, transmitterId: transmitterId)
+            )
         }
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostEssentialLogs") else {
@@ -413,26 +409,23 @@ enum DMSApi {
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
-            let entries = rawGlucoseLogs.map {
-                AlgorithmLogEntry(
-                    AlgoLogs: $0.algoLog,
-                    FWVersion: version,
-                    TransmitterId: transmitterId,
-                    Timestamp: dateFormatter.string(from: Date.now),
-                    CurrentGlucoseDateTime: dateFormatter.string(from: $0.datetime),
-                    CurrentGlucoseValue: 0,
-                    SensorId: cgmManager.state.sensorId.base64EncodedString()
-                )
+            let items: [[ECMSCanonicalField]] = rawGlucoseLogs.enumerated().map { index, log in
+                [
+                    ("recordNumber", .int(index + 1)),
+                    ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
+                    ("glucoseValue", .int(0)),
+                    ("glucoseDateTime", .string(dateFormatter.string(from: log.datetime))),
+                    ("fwVersion", .string(version)),
+                    ("algoLogs", .string(log.algoLog))
+                ]
             }
 
             return await uploadECMSDiagnosticLogs(
                 cgmManager: cgmManager,
                 ecmsUrl: ecmsUrl,
                 endpoint: "PostAlgorithmLogs",
-                entries: entries
-            ) { md5Hash in
-                AlgorithmLogsRequest(AlgorithmLogs: entries, TransmitterSNo: transmitterId, MD5Hash: md5Hash)
-            }
+                body: ecmsBody(arrayKey: "algorithmLogs", items: items, transmitterId: transmitterId)
+            )
         }
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostAlgorithmLogs") else {
@@ -460,40 +453,37 @@ enum DMSApi {
         )
     }
 
-    private static func uploadECMSDiagnosticLogs<Entry: Encodable, Body: Codable>(
+    private static func uploadECMSDiagnosticLogs(
         cgmManager: EversenseCGMManager,
         ecmsUrl: String,
         endpoint: String,
-        entries: [Entry],
-        makeBody: (String) -> Body
+        body: Data
     ) async -> DMSUploadResult {
         guard let url = URL(string: "\(ecmsUrl)api/v1/DiagnosticLog/\(endpoint)") else {
             logger.error("Could not create URL...")
             return .other("Could not create URL")
         }
 
-        let md5Hash: String
-        do {
-            md5Hash = try md5Hex(of: entries)
-        } catch {
-            logger.error("Failed to encode diagnostic logs for hashing: \(error.localizedDescription)")
-            return .other(error.localizedDescription)
-        }
-
         return await doUploadRequest(
             cgmManager: cgmManager,
             method: "POST",
             url: url,
-            body: makeBody(md5Hash),
+            body: body,
             ecmsEnvelope: true
         )
     }
 
-    // TODO(UNVERIFIED): MD5Hash recipe unconfirmed; server rejects until resolved
-    private static func md5Hex(of value: any Encodable) throws -> String {
-        Insecure.MD5.hash(data: try JSONEncoder().encode(value))
-            .map { String(format: "%02x", $0) }
-            .joined()
+    // Assembles an ECMS wrapper body; the item serialization is produced once and reused for both the wire body and mD5Hash.
+    private static func ecmsBody(arrayKey: String, items: [[ECMSCanonicalField]], transmitterId: String) -> Data {
+        let itemsJSON = ECMSCanonicalJSON.arrayString(items)
+        let md5Hash = ECMSCanonicalJSON.md5Hex(itemsJSON)
+
+        // TODO: sensorSNo omitted — state.sensorId is binary Data, not a sensor serial.
+        var json = "{\(ECMSCanonicalJSON.quotedString(arrayKey)):\(itemsJSON)"
+        json += ",\"transmitterSNo\":\(ECMSCanonicalJSON.quotedString(transmitterId))"
+        json += ",\"mD5Hash\":\"\(md5Hash)\"}"
+
+        return Data(json.utf8)
     }
 
     private static func doUploadRequest(
@@ -501,6 +491,27 @@ enum DMSApi {
         method: String,
         url: URL,
         body: any Codable,
+        ecmsEnvelope: Bool
+    ) async -> DMSUploadResult {
+        do {
+            return await doUploadRequest(
+                cgmManager: cgmManager,
+                method: method,
+                url: url,
+                body: try JSONEncoder().encode(body),
+                ecmsEnvelope: ecmsEnvelope
+            )
+        } catch {
+            logger.error("Failed to encode \(String(describing: url.pathComponents.last)) request: \(error.localizedDescription)")
+            return .networkError(error.localizedDescription)
+        }
+    }
+
+    private static func doUploadRequest(
+        cgmManager: EversenseCGMManager,
+        method: String,
+        url: URL,
+        body: Data,
         ecmsEnvelope: Bool
     ) async -> DMSUploadResult {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
@@ -512,7 +523,7 @@ enum DMSApi {
             request.httpMethod = method
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.httpBody = try JSONEncoder().encode(body)
+            request.httpBody = body
 
             let (data, response) = try await URLSession.shared.data(for: request)
             logger
