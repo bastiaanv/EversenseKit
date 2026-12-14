@@ -50,7 +50,7 @@ extension Eversense365 {
                         in: (Offset.SIGNAL_COUPLING_START + sensorIdLength) ..<
                             (Offset.SIGNAL_COUPLING_END + sensorIdLength)
                     )
-                    .toUInt64()
+                    .toUInt64() ?? 0
             )
             let actualSignalStrength = Int(Float(bitPattern: signalCoupling) * 100)
 
