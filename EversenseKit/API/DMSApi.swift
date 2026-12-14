@@ -167,7 +167,7 @@ enum DMSApi {
 
         let sensorId = cgmManager.state.sensorId.base64EncodedString()
 
-        if !readings.isEmpty {
+        if !transmitterId.isEmpty, !readings.isEmpty {
             let items: [[ECMSCanonicalField]] = readings.enumerated().map { index, reading in
                 [
                     ("recordNumber", .int(index + 1)),
@@ -176,12 +176,11 @@ enum DMSApi {
                 ]
             }
 
-            // TODO: unit omitted from glucoseData/calibrationData wrappers — no iOS source for the app's unit int.
             let result = await doUploadRequest(
                 cgmManager: cgmManager,
                 method: "POST",
                 url: glucoseDataURL,
-                body: ecmsBody(arrayKey: "glucoseData", items: items, transmitterId: transmitterId),
+                body: ecmsEventBody(arrayKey: "glucoseData", items: items, transmitterId: transmitterId),
                 ecmsEnvelope: true
             )
             if !result.isSuccess {
@@ -189,15 +188,15 @@ enum DMSApi {
             }
         }
 
-        if !calibrations.isEmpty {
+        if !transmitterId.isEmpty, !calibrations.isEmpty {
             let items: [[ECMSCanonicalField]] = calibrations.enumerated().map { index, calibration in
                 [
                     ("recordNumber", .int(index + 1)),
                     ("eventDate", .string(dateFormatter.string(from: calibration.datetime))),
                     ("value", .int(Int(calibration.glucoseInMgDl))),
                     ("eventTypeId", .int(10)),
-                    ("flags", .null),
-                    ("meterIdentifier", .null)
+                    ("flags", .int(0)),            // TODO: app uses stored event custom field; iOS has no equivalent — 0 is the non-null default
+                    ("meterIdentifier", .int(0))   // fixed 0 in app
                 ]
             }
 
@@ -205,7 +204,7 @@ enum DMSApi {
                 cgmManager: cgmManager,
                 method: "POST",
                 url: calibrationDataURL,
-                body: ecmsBody(arrayKey: "calibrationData", items: items, transmitterId: transmitterId),
+                body: ecmsEventBody(arrayKey: "calibrationData", items: items, transmitterId: transmitterId),
                 ecmsEnvelope: true
             )
             if !result.isSuccess {
@@ -294,6 +293,10 @@ enum DMSApi {
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard !transmitterId.isEmpty else {
+                return .success
+            }
+
             let items: [[ECMSCanonicalField]] = batteryLogs.enumerated().map { index, log in
                 [
                     ("recordNumber", .int(index + 1)),
@@ -351,6 +354,10 @@ enum DMSApi {
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard !transmitterId.isEmpty else {
+                return .success
+            }
+
             let items: [[ECMSCanonicalField]] = essentailLogs.enumerated().map { index, log in
                 [
                     ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
@@ -409,6 +416,10 @@ enum DMSApi {
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard !transmitterId.isEmpty else {
+                return .success
+            }
+
             let items: [[ECMSCanonicalField]] = rawGlucoseLogs.enumerated().map { index, log in
                 [
                     ("recordNumber", .int(index + 1)),
@@ -480,6 +491,18 @@ enum DMSApi {
 
         // TODO: sensorSNo omitted — state.sensorId is binary Data, not a sensor serial.
         var json = "{\(ECMSCanonicalJSON.quotedString(arrayKey)):\(itemsJSON)"
+        json += ",\"transmitterSNo\":\(ECMSCanonicalJSON.quotedString(transmitterId))"
+        json += ",\"mD5Hash\":\"\(md5Hash)\"}"
+
+        return Data(json.utf8)
+    }
+
+    private static func ecmsEventBody(arrayKey: String, items: [[ECMSCanonicalField]], transmitterId: String) -> Data {
+        let itemsJSON = ECMSCanonicalJSON.arrayString(items)
+        let md5Hash = ECMSCanonicalJSON.md5Hex(itemsJSON)
+
+        var json = "{\(ECMSCanonicalJSON.quotedString(arrayKey)):\(itemsJSON)"
+        json += ",\"unit\":0" // app sends 0; not derived from mg/dL vs mmol/L
         json += ",\"transmitterSNo\":\(ECMSCanonicalJSON.quotedString(transmitterId))"
         json += ",\"mD5Hash\":\"\(md5Hash)\"}"
 
