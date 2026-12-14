@@ -21,7 +21,7 @@ public enum ConnectionStatus: UInt8 {
 public struct GlucoseDisplay: GlucoseDisplayable {
     public let isStateValid: Bool
     public let trendType: LoopKit.GlucoseTrend?
-    public let trendRate: HKQuantity? = nil
+    public let trendRate: LoopQuantity? = nil
     public let isLocal: Bool = true
     public let glucoseRangeCategory: LoopKit.GlucoseRangeCategory? = nil
 
@@ -63,6 +63,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         communicationProtocol = rawValue["communicationProtocol"] as? Double ?? 0
         sensorStartReportedFor = rawValue["sensorStartReportedFor"] as? String
             ?? (rawValue["hasReportedInsertionDate"] as? Bool == true ? sensorId.hexString() : nil)
+        sensorEndRecordedFor = rawValue["sensorEndRecordedFor"] as? String
         activatedAt = rawValue["activatedAt"] as? Date ?? Date.distantPast
         expiresAt = rawValue["expiresAt"] as? Date ?? Date.distantPast
         mmaFeatures = rawValue["mmaFeatures"] as? UInt8 ?? 0
@@ -197,6 +198,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         value["sensorId"] = sensorId
         value["communicationProtocol"] = communicationProtocol
         value["sensorStartReportedFor"] = sensorStartReportedFor
+        value["sensorEndRecordedFor"] = sensorEndRecordedFor
         value["hasReportedAppValues"] = hasReportedAppValues
         value["activatedAt"] = activatedAt
         value["expiresAt"] = expiresAt
@@ -263,8 +265,9 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
     public var transmitterId: String?
     public var sensorId: Data
     public var communicationProtocol: Double
-    /// The sensor whose `sensorStart` has been sent to Loop.
+    /// The sensor whose `sensorStart`, or `sensorEnd`, has been sent to Loop.
     public var sensorStartReportedFor: String?
+    public var sensorEndRecordedFor: String?
     public var activatedAt: Date
     public var expiresAt: Date
 

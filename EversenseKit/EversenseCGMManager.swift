@@ -7,7 +7,20 @@ protocol StateObserver: AnyObject {
 }
 
 public class EversenseCGMManager: CGMManager {
-    public static var pluginIdentifier: String = "EversenseKit"
+    // Pluggable conformance: must be an instance property.
+    public let pluginIdentifier: String = "EversenseKit"
+
+    // DeviceManager conformance.
+    public var inSignalLoss: Bool {
+        guard let lastSynced = state.lastSynced else { return true }
+        return Date().timeIntervalSince(lastSynced) > .minutes(15)
+    }
+
+    public var isInoperable: Bool {
+        // EversenseKit reports connection/sensor state via state.connectionStatus;
+        // we treat anything other than .connected as not-inoperable but stale.
+        false
+    }
 
     let logger = EversenseLogger(category: "CGMManager")
     internal let bluetoothManager: BluetoothManager
@@ -158,8 +171,8 @@ public class EversenseCGMManager: CGMManager {
         stateObservers.removeElement(state)
     }
 
-    public func acknowledgeAlert(alertIdentifier _: LoopKit.Alert.AlertIdentifier, completion: @escaping ((any Error)?) -> Void) {
-        completion(nil)
+    public func acknowledgeAlert(alertIdentifier _: LoopKit.Alert.AlertIdentifier) async throws {
+        // No-op: EversenseKit doesn't surface its own LoopKit alerts.
     }
 
     public func getSoundBaseURL() -> URL? {
@@ -170,9 +183,9 @@ public class EversenseCGMManager: CGMManager {
         []
     }
 
-    public func delete(completion: @escaping () -> Void) {
+    public func delete() async {
         cleanup()
-        notifyDelegateOfDeletion(completion: completion)
+        await cgmManagerDelegate?.cgmManagerWantsDeletion(self)
     }
 }
 
@@ -262,12 +275,14 @@ extension EversenseCGMManager {
                 return
             }
 
-            let newData = samples.map {
+            // The newest sample is the current reading unless it is stale; earlier ones are caught up from the transmitter's log
+            let newData = samples.enumerated().map { index, sample in
                 NewGlucoseSample(
                     cgmManager: self,
-                    value: $0.glucoseInMgDl,
-                    trend: $0.trend,
-                    dateTime: $0.datetime
+                    value: sample.glucoseInMgDl,
+                    trend: sample.trend,
+                    dateTime: sample.datetime,
+                    isBackfill: index < samples.count - 1 || Date.now.timeIntervalSince(sample.datetime) > .minutes(10)
                 )
             }
 
@@ -307,13 +322,62 @@ extension EversenseCGMManager {
                     return
                 }
 
-                newAlarms.forEach {
-                    delegate.issueAlert($0.code.alarm)
+                // issueAlert is async in LoopKit's current API; issue in order.
+                Task {
+                    for alarm in newAlarms {
+                        await delegate.issueAlert(alarm.code.alarm)
+                    }
                 }
             }
         }
 
-        updateState { $0.activeAlarms = alarms.filter { $0.code != .unknown } }
+        let sensorID = state.sensorId.isEmpty ? nil : state.sensorId.hexString()
+        let events = Self.cgmEvents(
+            for: newAlarms,
+            sensorID: sensorID,
+            transmitterID: state.transmitterId,
+            sensorEndRecordedFor: state.sensorEndRecordedFor
+        )
+        if !events.isEmpty {
+            delegate.notify { delegate in
+                delegate?.cgmManager(self, hasNew: events)
+            }
+        }
+
+        updateState {
+            $0.activeAlarms = alarms.filter { $0.code != .unknown }
+            if events.contains(where: { $0.type == .sensorEnd }) {
+                $0.sensorEndRecordedFor = sensorID
+            }
+        }
+    }
+
+    /// A `sensorIssue` for each newly raised alarm that stops sensor glucose, and a `sensorEnd`
+    /// once per sensor when it retires.
+    static func cgmEvents(
+        for newAlarms: [ActiveAlarm],
+        sensorID: String?,
+        transmitterID: String?,
+        sensorEndRecordedFor: String?
+    ) -> [PersistedCgmEvent] {
+        var events: [PersistedCgmEvent] = []
+        for alarm in newAlarms where alarm.code.interruptsGlucose {
+            let device = alarm.code.isAboutTransmitter ? transmitterID ?? sensorID : sensorID ?? transmitterID
+            guard let device else { continue }
+            events.append(PersistedCgmEvent(
+                date: alarm.datetime,
+                type: .sensorIssue,
+                deviceIdentifier: device,
+                error: CgmEventError(code: String(describing: alarm.code)),
+                metadata: ["alarmCode": String(alarm.code.rawValue)]
+            ))
+            if alarm.code.endsSensorSession, let sensorID, sensorID != sensorEndRecordedFor,
+               !events.contains(where: { $0.type == .sensorEnd })
+            {
+                events.append(PersistedCgmEvent(date: alarm.datetime, type: .sensorEnd, deviceIdentifier: sensorID))
+            }
+        }
+        return events
     }
 
     static func alarms(afterPush pushed: ActiveAlarm, current: [ActiveAlarm]) -> [ActiveAlarm] {
