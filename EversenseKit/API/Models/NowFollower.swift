@@ -11,6 +11,65 @@ struct NowFollowerUI: Identifiable {
     let isPending: Bool
 }
 
+struct NowUser: Codable {
+    let followerEmail: String
+    let status: Int
+    let firstName: String?
+    let lastName: String?
+    let userName: String?
+    let nickname: String?
+    let profilePic: String?
+    let invitationDate: String?
+    let acceptedDate: String?
+    let removedDate: String?
+    let otherInfo: String?
+
+    let serverReferenceName: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case followerEmail, status, firstName, lastName, userName, nickname
+        case profilePic, invitationDate, acceptedDate, removedDate, otherInfo
+        case serverReferenceName = "referenceName"
+    }
+
+    var referenceName: String {
+        if let serverReferenceName, !serverReferenceName.isEmpty {
+            return serverReferenceName
+        }
+
+        let fullName = [firstName, lastName]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        if !fullName.isEmpty {
+            return fullName
+        }
+        if let nickname, !nickname.isEmpty {
+            return nickname
+        }
+        if let userName, !userName.isEmpty {
+            return userName
+        }
+        return followerEmail
+    }
+}
+
+struct NowAppInviteRequest: Encodable {
+    let InviteNowSubscribersUser: InviteNowSubscribersUser
+
+    struct InviteNowSubscribersUser: Encodable {
+        let LangCode: String
+        let ReferenceName: String
+        let SenderEmail: String
+    }
+}
+
+struct NowAppUpdateStatusRequest: Encodable {
+    let Status: Int
+    let FollowerEmail: String
+}
+
 /*
  {
      "UserID": 31582068,

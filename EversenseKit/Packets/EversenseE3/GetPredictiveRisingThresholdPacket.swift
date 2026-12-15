@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetPredictiveRisingThresholdResponse {
-            GetPredictiveRisingThresholdResponse(
+            guard data.count >= start + 2 else {
+                logger.error("Predictive rising threshold response too short - count: \(data.count)")
+                return GetPredictiveRisingThresholdResponse(value: 0)
+            }
+
+            return GetPredictiveRisingThresholdResponse(
                 value: UInt16(data[start]) | (UInt16(data[start + 1]) << 8)
             )
         }

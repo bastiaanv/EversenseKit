@@ -3,7 +3,28 @@ import LoopKit
 extension Eversense365 {
     static let fakeAppVersion = "8.0.4"
     static let logger = EversenseLogger(category: "TransmitterState365")
-    static var sensorIdLength = 0x00
+
+    /// Sensor ID length in bytes reported by the transmitter during
+    /// GetSensorInformation. Guarded by `sensorIdLengthLock`: fullSync updates it
+    /// on the CGM operation queue while packet parsing reads it on BLE/Task
+    /// threads. A stored 0 (never set, e.g. before the first full sync) falls back
+    /// to the firmware-documented length on read so offsets are never silently
+    /// computed from zero.
+    private static let sensorIdLengthLock = NSLock()
+    private static var _sensorIdLength = 0x00
+
+    static var sensorIdLength: Int {
+        get {
+            sensorIdLengthLock.lock()
+            defer { sensorIdLengthLock.unlock() }
+            return _sensorIdLength == 0x00 ? 0x0A : _sensorIdLength
+        }
+        set {
+            sensorIdLengthLock.lock()
+            defer { sensorIdLengthLock.unlock() }
+            _sensorIdLength = newValue
+        }
+    }
 
     static func readGlucoseData(
         cgmManager: EversenseCGMManager,
@@ -56,9 +77,8 @@ extension Eversense365 {
         do {
             let response: GetGlucoseDataResponse = try peripheralManager.write(GetGlucoseDataPacket())
             guard response.glucoseInMgDl < 0x01C2 else {
-                let message =
-                    "Invalid Glucose data - value: \(response.glucoseInMgDl) mg/dl, timestamp: \(response.glucoseDatetime)"
-                logger.warning(message)
+                // Health values stay out of logs; the timestamp pins the bad sample.
+                logger.warning("Invalid Glucose data - timestamp: \(response.glucoseDatetime)")
                 return nil
             }
 
@@ -87,7 +107,7 @@ extension Eversense365 {
 
             sensorIdLength = sensorInformation.sensorIdLength
 
-            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - Date.nowWithTimezone()
+            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - (Date.nowWithTimezone() ?? Date.now)
                 .timeIntervalSince1970
             if abs(timeDifference) >= TimeInterval.seconds(10) {
                 logger.info("Updating transmitter datetime -> current date \(sensorInformation.transmitterDatetime)")
@@ -286,7 +306,8 @@ extension Eversense365 {
 
     static func calibrateSensors(cgmManager: EversenseCGMManager, glucoseInMgDl: UInt16, timestamp: Date) throws {
         do {
-            logger.info("Sending SetBloodGlucosePointPacket - glucose: \(glucoseInMgDl)mg/dl, timestamp: \(timestamp)")
+            // The calibration glucose value is health data: log the timestamp only.
+            logger.info("Sending SetBloodGlucosePointPacket - timestamp: \(timestamp)")
 
             let _: SetBloodGlucosePointResponse = try cgmManager.bluetoothManager
                 .write(SetBloodGlucosePointPacket(glucoseInMgDl: glucoseInMgDl, timestamp: timestamp))
@@ -300,6 +321,7 @@ extension Eversense365 {
 
     static func handleError(data: Data) {
         // TODO: Emit error
-        logger.warning("Received error from transmitter - data: \(data.hexString())")
+        // Error payloads can contain health data: log the length only.
+        logger.warning("Received error from transmitter - \(data.count) bytes")
     }
 }

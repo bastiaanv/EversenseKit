@@ -83,10 +83,29 @@ extension Eversense365 {
         /// 00 00 00 00 -> AccelerometerYAxis
         /// 00 00 00 00 -> AccelerometerZAxis
         func parseResponse(data: Data) -> Eversense365.GetGlucoseDataResponse {
+            guard data.count >= Offset.SENSOR_ID_LENGTH + 1 else {
+                logger.error("Glucose data response too short - count: \(data.count)")
+                return Self.failedResponse
+            }
+
             var sensorIdLength = Int(data[Offset.SENSOR_ID_LENGTH])
             if sensorIdLength == 0x00 {
                 // value fetched during GetSensorInformation
                 sensorIdLength = Eversense365.sensorIdLength
+            }
+
+            // The raw prefix is a fixed 193 bytes; the remaining offsets shift with
+            // the sensor ID length. Require both before reading.
+            let requiredLength = max(
+                193,
+                Offset.TREND_DIRECTION + sensorIdLength + 1,
+                Offset.SENSOR_ID + sensorIdLength
+            )
+            guard data.count >= requiredLength else {
+                logger.error(
+                    "Glucose data response too short for sensor ID length \(sensorIdLength) - count: \(data.count)"
+                )
+                return Self.failedResponse
             }
 
             return GetGlucoseDataResponse(
@@ -104,6 +123,17 @@ extension Eversense365 {
                 sensorId: Data(data.subdata(in: Offset.SENSOR_ID ..< Offset.SENSOR_ID + sensorIdLength))
             )
         }
+
+        /// Empty result for a truncated/corrupted response. 0xFFFF is rejected by
+        /// the caller's `< 0x01C2` sanity check, so a failed parse can never be
+        /// mistaken for a real reading.
+        private static let failedResponse = GetGlucoseDataResponse(
+            trend: .flat,
+            glucoseDatetime: Date.fromUnix2000(data: Data()),
+            glucoseInMgDl: 0xFFFF,
+            raw: "",
+            sensorId: Data()
+        )
 
         func getTrend(value: UInt8) -> GlucoseTrend {
             switch value {

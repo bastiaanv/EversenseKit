@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetRateFallingAlertResponse {
-            GetRateFallingAlertResponse(
+            guard data.count >= start + 1 else {
+                logger.error("Rate falling alert response too short - count: \(data.count)")
+                return GetRateFallingAlertResponse(value: false)
+            }
+
+            return GetRateFallingAlertResponse(
                 value: data[start] == 0x55
             )
         }

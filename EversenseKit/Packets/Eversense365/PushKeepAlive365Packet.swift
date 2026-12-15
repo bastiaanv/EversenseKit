@@ -25,7 +25,13 @@ extension Eversense365 {
         }
 
         func parseResponse(data: Data) -> PushKeepAliveResponse {
-            PushKeepAliveResponse(
+            // Battery level at offset 10, most recent glucose datetime at 11..<19.
+            guard data.count >= Offset.MOST_RECENT_GLUCOSE_DATETIME_END else {
+                logger.error("Keep alive notification too short - count: \(data.count)")
+                return PushKeepAliveResponse(batteryLevel: 0, mostRecenteGlucoseDatetime: .distantPast)
+            }
+
+            return PushKeepAliveResponse(
                 batteryLevel: data[Offset.BATTERY_LEVEL],
                 mostRecenteGlucoseDatetime: Date
                     .fromUnix2000(

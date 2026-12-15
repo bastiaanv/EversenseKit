@@ -5,10 +5,64 @@ import OSLog
 class EversenseLogger {
     private let logger: Logger
     private let writer = EversenseLogWriter.shared
-    public static var cgmManager: EversenseCGMManager?
+
+    /// The manager whose delegate receives device log entries. Assigned once by
+    /// `EversenseCGMManager.init` but read from every logging thread, so access
+    /// is serialized here instead of relying on the write happening first.
+    private static let cgmManagerLock = NSLock()
+    private static var _cgmManager: EversenseCGMManager?
+
+    public static var cgmManager: EversenseCGMManager? {
+        get {
+            cgmManagerLock.lock()
+            defer { cgmManagerLock.unlock() }
+            return _cgmManager
+        }
+        set {
+            cgmManagerLock.lock()
+            defer { cgmManagerLock.unlock() }
+            _cgmManager = newValue
+        }
+    }
 
     init(category: String) {
         logger = Logger(subsystem: "org.nightscout.EversenseKit", category: category)
+    }
+
+    /// Test seam: inert unless `isCapturing` is enabled; disabling capture drops the captured entries.
+    private static let captureLock = NSLock()
+    private static var _isCapturing = false
+    private static var _capturedMessages: [String] = []
+
+    static var isCapturing: Bool {
+        get {
+            captureLock.lock()
+            defer { captureLock.unlock() }
+            return _isCapturing
+        }
+        set {
+            captureLock.lock()
+            defer { captureLock.unlock() }
+            _isCapturing = newValue
+            if !newValue {
+                _capturedMessages = []
+            }
+        }
+    }
+
+    static var capturedMessages: [String] {
+        captureLock.lock()
+        defer { captureLock.unlock() }
+        return _capturedMessages
+    }
+
+    private static func capture(_ message: String) {
+        captureLock.lock()
+        defer { captureLock.unlock() }
+        guard _isCapturing else {
+            return
+        }
+        _capturedMessages.append(message)
     }
 
     public func debug(
@@ -19,7 +73,9 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        logger.debug("\(message, privacy: .public)")
+        // Dynamic content is potentially sensitive: `.private` keeps it out of unified-logging collection unless the user allows private data.
+        logger.debug("\(message, privacy: .private)")
+        Self.capture(message)
         writeToFile(message, .debug)
         writeToCgmManager(message, .debug, type: type)
     }
@@ -32,7 +88,8 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        logger.info("\(message, privacy: .public)")
+        logger.info("\(message, privacy: .private)")
+        Self.capture(message)
         writeToFile(message, .info)
         writeToCgmManager(message, .info, type: type)
     }
@@ -45,7 +102,8 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        logger.warning("\(message, privacy: .public)")
+        logger.warning("\(message, privacy: .private)")
+        Self.capture(message)
         writeToFile(message, .notice)
         writeToCgmManager(message, .notice, type: type)
     }
@@ -58,7 +116,8 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        logger.error("\(message, privacy: .public)")
+        logger.error("\(message, privacy: .private)")
+        Self.capture(message)
         writeToFile(message, .error)
         writeToCgmManager(message, .error, type: type)
     }
@@ -124,8 +183,9 @@ private final class EversenseLogWriter {
     private var fileCreatedAt: Date?
 
     private init() {
-        let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        logDir = documentsDirectory.appendingPathComponent("eversense")
+        // Caches is excluded from device backups, so the plaintext log file is not backup-exposed; system purging under storage pressure is acceptable for diagnostics.
+        let cachesDirectory = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        logDir = cachesDirectory.appendingPathComponent("eversense")
         logFile = logDir.appendingPathComponent("eversense_log.txt")
         logFilePrev = logDir.appendingPathComponent("eversense_log_prev.txt")
 
