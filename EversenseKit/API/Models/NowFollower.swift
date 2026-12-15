@@ -1,3 +1,5 @@
+import Foundation
+
 struct NowFollower: Codable {
     let FollowerEmail: String
     let ReferenceName: String
@@ -66,8 +68,8 @@ struct NowAppInviteRequest: Encodable {
 }
 
 struct NowAppUpdateStatusRequest: Encodable {
-    let Status: Int
-    let FollowerEmail: String
+    let status: Int
+    let followerEmail: String
 }
 
 /*
