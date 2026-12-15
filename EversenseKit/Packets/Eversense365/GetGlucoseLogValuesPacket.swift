@@ -44,6 +44,11 @@ extension Eversense365 {
         }
 
         func parseResponse(data: Data) -> GetGlucoseLogValuesResponse {
+            guard data.count >= 7 else {
+                logger.error("Glucose log response too short - count: \(data.count)")
+                return GetGlucoseLogValuesResponse(count: 0, glucoseHistory: [])
+            }
+
             guard data[6] == LogTypes.Glucose.rawValue else {
                 logger.error("Invalid packet type received - expected: \(LogTypes.Glucose.rawValue), actual: \(data[6])")
                 return GetGlucoseLogValuesResponse(count: 0, glucoseHistory: [])
@@ -58,6 +63,13 @@ extension Eversense365 {
             // Offset trendDirection = offset Glucose + trend value
             let trendDirection = offsetGlucose + 2 + 4
 
+            // sensorIdLength comes from the device; keep the record offsets inside
+            // the fixed-size chunk.
+            guard offsetGlucose + 1 < Int(length), trendDirection < Int(length) else {
+                logger.error("Glucose log record offsets exceed record size - sensorIdLength: \(Eversense365.sensorIdLength)")
+                return GetGlucoseLogValuesResponse(count: 0, glucoseHistory: [])
+            }
+
             var history: [GlucoseHistoryItem] = []
             var i: UInt32 = 0
             while i + length <= actualData.count {
@@ -71,7 +83,8 @@ extension Eversense365 {
                 i = end
 
                 guard glucose < 0x01C2 else {
-                    logger.warning("WARNING: glucose exceeds safety limits - value: \(glucose) mg/dl, datetime: \(datetime)")
+                    // Health values stay out of logs; the timestamp pins the bad sample.
+                    logger.warning("WARNING: glucose exceeds safety limits - datetime: \(datetime)")
                     continue
                 }
 

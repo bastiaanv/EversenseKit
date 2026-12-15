@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> EversenseE3.GetInsertionDateResponse {
-            GetInsertionDateResponse(
+            guard data.count >= start + 2 else {
+                logger.error("Insertion date response too short - count: \(data.count)")
+                return GetInsertionDateResponse(insertionDate: DateComponents())
+            }
+
+            return GetInsertionDateResponse(
                 insertionDate: BinaryOperations.toDateComponents(data: data, start: start)
             )
         }

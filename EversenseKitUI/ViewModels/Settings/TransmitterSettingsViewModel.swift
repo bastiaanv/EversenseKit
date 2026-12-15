@@ -105,6 +105,10 @@ class TransmitterSettingsViewModel: ObservableObject {
                 }
 
                 guard let peripheralManager = self.cgmManager.bluetoothManager.peripheralManager else {
+                    DispatchQueue.main.async {
+                        self.loading = false
+                        self.error = "Transmitter is not connected"
+                    }
                     return
                 }
 
@@ -132,17 +136,26 @@ class TransmitterSettingsViewModel: ObservableObject {
                     bleDisconnect: self.bleDisconnect
                 )
 
-                if !self.cgmManager.state.is365 {
-                    EversenseE3.writeTransmitterSettings(peripheralManager: peripheralManager, data: transmitterSettings)
-                    EversenseE3.fullSync(peripheralManager: peripheralManager, cgmManager: self.cgmManager)
-                } else {
-                    Eversense365.writeTransmitterSettings(peripheralManager: peripheralManager, data: transmitterSettings)
-                    Eversense365.fullSync(peripheralManager: peripheralManager, cgmManager: self.cgmManager)
-                }
+                do {
+                    if !self.cgmManager.state.is365 {
+                        try EversenseE3.writeTransmitterSettings(peripheralManager: peripheralManager, data: transmitterSettings)
+                        EversenseE3.fullSync(peripheralManager: peripheralManager, cgmManager: self.cgmManager)
+                    } else {
+                        try Eversense365.writeTransmitterSettings(peripheralManager: peripheralManager, data: transmitterSettings)
+                        Eversense365.fullSync(peripheralManager: peripheralManager, cgmManager: self.cgmManager)
+                    }
 
-                DispatchQueue.main.async {
-                    self.loading = false
-                    self.error = ""
+                    DispatchQueue.main.async {
+                        self.loading = false
+                        self.error = ""
+                    }
+                } catch {
+                    // Surface the failure: the settings write may have only
+                    // partially landed, so a silent success would be a lie.
+                    DispatchQueue.main.async {
+                        self.loading = false
+                        self.error = error.localizedDescription
+                    }
                 }
             }
         }

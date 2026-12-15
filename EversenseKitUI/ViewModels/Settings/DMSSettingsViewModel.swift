@@ -1,3 +1,4 @@
+@MainActor
 class DMSSettingsViewModel: ObservableObject {
     @Published var enabled: Bool = false {
         didSet { checkDirtyState() }
@@ -35,6 +36,7 @@ class DMSSettingsViewModel: ObservableObject {
 
     let inviteNowViewModel: InviteNowViewModel
     private let cgmManager: EversenseCGMManager
+    private var followersTask: Task<Void, Never>?
     init(cgmManager: EversenseCGMManager, inviteNowViewModel: InviteNowViewModel) {
         self.cgmManager = cgmManager
         self.inviteNowViewModel = inviteNowViewModel
@@ -45,14 +47,28 @@ class DMSSettingsViewModel: ObservableObject {
     }
 
     deinit {
+        followersTask?.cancel()
         cgmManager.removeStateObserver(state: self)
     }
 
     func updateFollowers() {
-        Task {
-            let result = await DMSApi.updateFollowers(cgmManager: cgmManager)
-            await MainActor.run {
-                self.eversenseNowUsers = result
+        followersTask?.cancel()
+        followersTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+
+            do {
+                let result = try await DMSApi.updateFollowers(cgmManager: cgmManager)
+                await MainActor.run {
+                    self.error = ""
+                    self.eversenseNowUsers = result
+                }
+            } catch {
+                await MainActor.run {
+                    // A failed fetch must not look like "no followers".
+                    self.error = error.localizedDescription
+                }
             }
         }
     }
@@ -86,47 +102,68 @@ class DMSSettingsViewModel: ObservableObject {
             return
         }
 
-        Task {
-            await DMSApi.removeFollower(cgmManager: cgmManager, email: follower.FollowerEmail)
-            let result = await DMSApi.updateFollowers(cgmManager: cgmManager)
+        followerToBeRemoved = nil
 
-            await MainActor.run {
-                self.eversenseNowUsers = result
+        Task {
+            do {
+                try await DMSApi.removeFollower(cgmManager: cgmManager, email: follower.FollowerEmail)
+                let result = try await DMSApi.updateFollowers(cgmManager: cgmManager)
+
+                await MainActor.run {
+                    self.error = ""
+                    self.eversenseNowUsers = result
+                }
+            } catch {
+                await MainActor.run {
+                    self.error = error.localizedDescription
+                }
             }
         }
     }
 
     func save() {
-        cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
+        do {
+            // Merge-write: the new account credentials replace the stored ones
+            // and the cached token is invalidated; the device key pair and
+            // certificate survive a settings save.
+            try cgmManager.keychain.updateEversenseCredentials { stored in
+                stored.username = username
+                stored.password = password
+                stored.accessToken = nil
+                stored.accessTokenExpiration = nil
+            }
+        } catch {
+            // Surface the failure: the settings below would otherwise persist
+            // while the credentials never made it into the keychain.
+            self.error = "Failed to save credentials: \(error.localizedDescription)"
+            return
+        }
+
         cgmManager.updateState {
             $0.shouldUploadToEversenseDMS = enabled
             $0.apiZone = apiZone
             $0.uploadBatchSize = batchSize
-            $0.accessToken = nil
-            $0.accessTokenExpiration = nil
         }
 
         updateFollowers()
     }
 
     private func checkDirtyState() {
-        let credentials = cgmManager.keychain.getEversenseCredentials()
-        DispatchQueue.main.async {
-            self.isDirty = (
-                self.cgmManager.state.shouldUploadToEversenseDMS != self.enabled ||
-                    credentials?.username != self.username ||
-                    credentials?.password != self.password ||
-                    self.cgmManager.state.uploadBatchSize != self.batchSize ||
-                    self.cgmManager.state.apiZone != self.apiZone
-            )
-        }
+        let credentials = cgmManager.storedCredentials
+        isDirty = (
+            cgmManager.state.shouldUploadToEversenseDMS != enabled ||
+                credentials?.username != username ||
+                credentials?.password != password ||
+                cgmManager.state.uploadBatchSize != batchSize ||
+                cgmManager.state.apiZone != apiZone
+        )
     }
 }
 
 extension DMSSettingsViewModel: StateObserver {
-    func stateDidUpdate(_ state: EversenseCGMState) {
-        let credentials = cgmManager.keychain.getEversenseCredentials()
-        DispatchQueue.main.async {
+    nonisolated func stateDidUpdate(_ state: EversenseCGMState) {
+        Task { @MainActor in
+            let credentials = self.cgmManager.storedCredentials
             self.enabled = state.shouldUploadToEversenseDMS
             self.username = credentials?.username ?? ""
             self.password = credentials?.password ?? ""

@@ -8,6 +8,7 @@ struct EversenseSettingsView: View {
 
     @ObservedObject var viewModel: EversenseSettingsViewModel
     @State private var isSharePresented: Bool = false
+    @State private var shareLogs: [URL] = []
 
     var removeCgmManagerActionSheet: ActionSheet {
         ActionSheet(
@@ -33,15 +34,17 @@ struct EversenseSettingsView: View {
                 VStack {
                     HStack {
                         Spacer()
-                        Image(uiImage: UIImage(
+                        if let transmitterImage = UIImage(
                             named: viewModel.is365 ? "transmitter365" : "transmitter",
                             in: Bundle(for: EversenseUIController.self),
                             compatibleWith: nil
-                        )!)
-                            .resizable()
-                            .scaledToFit()
-                            .padding(.horizontal)
-                            .frame(height: 150)
+                        ) {
+                            Image(uiImage: transmitterImage)
+                                .resizable()
+                                .scaledToFit()
+                                .padding(.horizontal)
+                                .frame(height: 150)
+                        }
                         Spacer()
                     }
 
@@ -209,11 +212,14 @@ struct EversenseSettingsView: View {
                     value: viewModel.lastSync
                 )
 
-                Button(action: { self.isSharePresented = true }) {
+                Button(action: {
+                    shareLogs = viewModel.getLogs()
+                    self.isSharePresented = true
+                }) {
                     Text("Share Eversense logs", comment: "share logs")
                 }
                 .sheet(isPresented: $isSharePresented, onDismiss: {}, content: {
-                    ActivityViewController(activityItems: viewModel.getLogs())
+                    ActivityViewController(activityItems: shareLogs)
                 })
 
                 Button(action: viewModel.readGlucose) {

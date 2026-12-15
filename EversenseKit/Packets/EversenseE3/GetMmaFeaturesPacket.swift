@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetMmaFeaturesResponse {
-            GetMmaFeaturesResponse(
+            guard data.count >= start + 1 else {
+                logger.error("MMA features response too short - count: \(data.count)")
+                return GetMmaFeaturesResponse(value: 0)
+            }
+
+            return GetMmaFeaturesResponse(
                 value: data[start]
             )
         }

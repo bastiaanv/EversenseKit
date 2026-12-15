@@ -40,6 +40,12 @@ extension Eversense365 {
         /// 46 F7 77 9A E5 42 66 FF -> Nonce
         /// 01 00 -> Flags??
         func parseResponse(data: Data) -> AuthWhoAmIResponse {
+            // Layout: 2-byte header, 32-byte serial number, 8-byte nonce, 2 flag bytes.
+            guard data.count >= 44 else {
+                logger.error("WhoAmI response too short - count: \(data.count)")
+                return AuthWhoAmIResponse(nonce: Data(), serialNumber: Data(), flags: false)
+            }
+
             let serialNumberData = data.subdata(in: 2 ..< 34)
             let nonce = data.subdata(in: 34 ..< 42)
 
