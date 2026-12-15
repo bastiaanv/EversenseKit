@@ -1,6 +1,6 @@
 import Foundation
 
-// Transmitter-keyed monotonic record numbers for ECMS payloads lacking device record indexes; advanced only after a successful upload so failed batches retry with the same numbers.
+// Per-transmitter monotonic record numbers, committed only after a successful upload.
 enum ECMSRecordNumberStore {
     enum LogType: String {
         case glucose

@@ -1,11 +1,10 @@
 import Foundation
 
-// Splits ECMS item lists into request-sized chunks.
 enum ECMSChunker {
     // App default is ~495KB per request (cloud-configurable); conservative fixed budget.
     static let byteBudget = 490 * 1024
 
-    // Greedy chunks keep each serialized items array under budget; oversized items are skipped (app behavior).
+    // Greedy by serialized size; oversized items are skipped.
     static func chunks(of items: [[ECMSCanonicalField]]) -> [[[ECMSCanonicalField]]] {
         var chunks: [[[ECMSCanonicalField]]] = []
         var chunk: [[ECMSCanonicalField]] = []
