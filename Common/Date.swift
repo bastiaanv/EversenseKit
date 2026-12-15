@@ -44,8 +44,7 @@ extension Date {
         full.second = time.second
 
         guard let result = Calendar.current.date(from: full) else {
-            // Device-provided components can be impossible to represent (e.g. an
-            // out-of-range year); fall back to the codebase epoch instead of trapping.
+            // Impossible device components fall back to the codebase epoch instead of trapping.
             return Date(timeIntervalSince1970: UNIX_2000)
         }
 
