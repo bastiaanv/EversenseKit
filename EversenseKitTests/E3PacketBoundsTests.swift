@@ -435,6 +435,322 @@ struct E3PacketBoundsTests {
         #expect(EversenseE3.SetRateRisingEnabledPacket(enabled: false).getRequestData().count == 7)
     }
 
+    @Test(arguments: [TimeInterval(minutes: 20), TimeInterval(minutes: 300), TimeInterval(minutes: -5), .nan])
+    func setPredictionHighTimeClampsMinutes(time: TimeInterval) {
+        let minutes = time.minutes
+        let expected: UInt8 = minutes.isFinite ? UInt8(min(max(minutes, 0), 255)) : 0
+        #expect(EversenseE3.SetPredictionHighTimePacket(time: time).value == expected)
+    }
+
+    @Test(arguments: [TimeInterval(minutes: 20), TimeInterval(minutes: 300), TimeInterval(minutes: -5), .nan])
+    func setRepeatIntervalSiblingsClampMinutes(interval: TimeInterval) {
+        let minutes = interval.minutes
+        let expected: UInt8 = minutes.isFinite ? UInt8(min(max(minutes, 0), 255)) : 0
+
+        // The Night variants and the low/day packet share the day packet's
+        // single-byte write layout: payload byte before the trailing checksum.
+        let highNight = EversenseE3.SetHighGlucoseRepeatIntervalNightPacket(interval: interval).getRequestData()
+        let lowDay = EversenseE3.SetLowGlucoseRepeatIntervalDayPacket(interval: interval).getRequestData()
+        let lowNight = EversenseE3.SetLowGlucoseRepeatIntervalNightPacket(interval: interval).getRequestData()
+        #expect(highNight.count == 7)
+        #expect(lowDay.count == 7)
+        #expect(lowNight.count == 7)
+        #expect(highNight[4] == expected)
+        #expect(lowDay[4] == expected)
+        #expect(lowNight[4] == expected)
+    }
+
+    // MARK: - Additional flash-register reads (issue #82 follow-up)
+    //
+    // Same start == 3 flash-register layout as the parsers above; every one of
+    // them indexed the payload without a length check before this guard pass.
+
+    @Test(arguments: 0 ..< 4) func mmaFeaturesRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x2A])
+        let result = EversenseE3.GetMmaFeaturesPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.value == 0)
+    }
+
+    @Test(arguments: [4, 6]) func mmaFeaturesParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x2A]) + Data(repeating: 0xFF, count: length - 4)
+        let result = EversenseE3.GetMmaFeaturesPacket().parseResponse(data: payload)
+        #expect(result.value == 42)
+    }
+
+    @Test(arguments: 0 ..< 4) func vibrateModeRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x55])
+        let result = EversenseE3.GetVibrateModePacket().parseResponse(data: payload.prefix(length))
+        #expect(result.value == nil)
+    }
+
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func vibrateModeParsesWellFormedPayload(value: UInt8) {
+        let payload = flashHeader + Data([value])
+        let result = EversenseE3.GetVibrateModePacket().parseResponse(data: payload)
+        #expect(result.value == (value == 0x55))
+
+        let oversized = EversenseE3.GetVibrateModePacket().parseResponse(data: payload + Data([0xFF]))
+        #expect(oversized.value == (value == 0x55))
+    }
+
+    @Test(arguments: 0 ..< 4) func isOneCalPhaseRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x55])
+        let result = EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload.prefix(length))
+        #expect(!result.value)
+    }
+
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func isOneCalPhaseParsesWellFormedPayload(value: UInt8) {
+        let payload = flashHeader + Data([value])
+        let result = EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload)
+        #expect(result.value == (value == 0x55))
+
+        let oversized = EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload + Data([0xFF]))
+        #expect(oversized.value == (value == 0x55))
+    }
+
+    @Test(arguments: 0 ..< 4) func highGlucoseRepeatIntervalRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x0F])
+        let result = EversenseE3.GetHighGlucoseRepeatIntervalPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.interval == .minutes(0))
+    }
+
+    @Test(arguments: [4, 6]) func highGlucoseRepeatIntervalParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x0F]) + Data(repeating: 0xFF, count: length - 4)
+        let result = EversenseE3.GetHighGlucoseRepeatIntervalPacket().parseResponse(data: payload)
+        #expect(result.interval == .minutes(15))
+    }
+
+    @Test(arguments: 0 ..< 4) func lowGlucoseRepeatIntervalRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x0F])
+        let result = EversenseE3.GetLowGlucoseRepeatIntervalPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.interval == .minutes(0))
+    }
+
+    @Test(arguments: [4, 6]) func lowGlucoseRepeatIntervalParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x0F]) + Data(repeating: 0xFF, count: length - 4)
+        let result = EversenseE3.GetLowGlucoseRepeatIntervalPacket().parseResponse(data: payload)
+        #expect(result.interval == .minutes(15))
+    }
+
+    @Test(arguments: 0 ..< 4) func predictiveHighAlertsRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x55])
+        let result = EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload.prefix(length))
+        #expect(!result.value)
+    }
+
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func predictiveHighAlertsParsesWellFormedPayload(value: UInt8) {
+        let payload = flashHeader + Data([value])
+        let result = EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload)
+        #expect(result.value == (value == 0x55))
+
+        let oversized = EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload + Data([0xFF]))
+        #expect(oversized.value == (value == 0x55))
+    }
+
+    @Test(arguments: 0 ..< 4) func predictiveLowAlertsRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x55])
+        let result = EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload.prefix(length))
+        #expect(!result.value)
+    }
+
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func predictiveLowAlertsParsesWellFormedPayload(value: UInt8) {
+        let payload = flashHeader + Data([value])
+        let result = EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload)
+        #expect(result.value == (value == 0x55))
+
+        let oversized = EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload + Data([0xFF]))
+        #expect(oversized.value == (value == 0x55))
+    }
+
+    @Test(arguments: 0 ..< 4) func predictiveFallingTimeIntervalRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x1E])
+        let result = EversenseE3.GetPredictiveFallingTimeIntervalPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.value == .minutes(0))
+    }
+
+    @Test(arguments: [4, 6]) func predictiveFallingTimeIntervalParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x1E]) + Data(repeating: 0xFF, count: length - 4)
+        let result = EversenseE3.GetPredictiveFallingTimeIntervalPacket().parseResponse(data: payload)
+        #expect(result.value == .minutes(30))
+    }
+
+    @Test(arguments: 0 ..< 4) func predictiveRisingTimeIntervalRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x1E])
+        let result = EversenseE3.GetPredictiveRisingTimeIntervalPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.value == .minutes(0))
+    }
+
+    @Test(arguments: [4, 6]) func predictiveRisingTimeIntervalParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x1E]) + Data(repeating: 0xFF, count: length - 4)
+        let result = EversenseE3.GetPredictiveRisingTimeIntervalPacket().parseResponse(data: payload)
+        #expect(result.value == .minutes(30))
+    }
+
+    @Test(arguments: 0 ..< 4) func rateFallingAlertRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x55])
+        let result = EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload.prefix(length))
+        #expect(!result.value)
+    }
+
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func rateFallingAlertParsesWellFormedPayload(value: UInt8) {
+        let payload = flashHeader + Data([value])
+        let result = EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload)
+        #expect(result.value == (value == 0x55))
+
+        let oversized = EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload + Data([0xFF]))
+        #expect(oversized.value == (value == 0x55))
+    }
+
+    @Test(arguments: 0 ..< 4) func rateRisingAlertRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x55])
+        let result = EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload.prefix(length))
+        #expect(!result.value)
+    }
+
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func rateRisingAlertParsesWellFormedPayload(value: UInt8) {
+        let payload = flashHeader + Data([value])
+        let result = EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload)
+        #expect(result.value == (value == 0x55))
+
+        let oversized = EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload + Data([0xFF]))
+        #expect(oversized.value == (value == 0x55))
+    }
+
+    @Test(arguments: 0 ..< 4) func rateRisingThresholdRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x32]) // 50 / 10 = 5.0
+        let result = EversenseE3.GetRateRisingThresholdPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.value == 0)
+    }
+
+    @Test(arguments: [4, 6]) func rateRisingThresholdParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x32]) + Data(repeating: 0xFF, count: length - 4)
+        let result = EversenseE3.GetRateRisingThresholdPacket().parseResponse(data: payload)
+        #expect(result.value == 5.0)
+    }
+
+    @Test(arguments: 0 ..< 5) func insertionDateRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x21, 0x00]) // 2000-01-01
+        let result = EversenseE3.GetInsertionDatePacket().parseResponse(data: payload.prefix(length))
+        #expect(result.insertionDate.year == nil)
+        #expect(result.insertionDate.month == nil)
+        #expect(result.insertionDate.day == nil)
+    }
+
+    @Test(arguments: [5, 7]) func insertionDateParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x21, 0x00]) + Data(repeating: 0xFF, count: length - 5)
+        let result = EversenseE3.GetInsertionDatePacket().parseResponse(data: payload)
+        #expect(result.insertionDate.year == 2000)
+        #expect(result.insertionDate.month == 1)
+        #expect(result.insertionDate.day == 1)
+    }
+
+    @Test(arguments: 0 ..< 5) func nextCalibrationDateRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x21, 0x00])
+        let result = EversenseE3.GetNextCalibrationDatePacket().parseResponse(data: payload.prefix(length))
+        #expect(result.date.year == nil)
+        #expect(result.date.month == nil)
+        #expect(result.date.day == nil)
+    }
+
+    @Test(arguments: [5, 7]) func nextCalibrationDateParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x21, 0x00]) + Data(repeating: 0xFF, count: length - 5)
+        let result = EversenseE3.GetNextCalibrationDatePacket().parseResponse(data: payload)
+        #expect(result.date.year == 2000)
+        #expect(result.date.month == 1)
+        #expect(result.date.day == 1)
+    }
+
+    @Test(arguments: 0 ..< 5) func lastCalibrationTimeRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x00, 0x48]) // 09:00:00
+        let result = EversenseE3.GetLastCalibrationTimePacket().parseResponse(data: payload.prefix(length))
+        #expect(result.time.hour == nil)
+        #expect(result.time.minute == nil)
+        #expect(result.time.second == nil)
+    }
+
+    @Test(arguments: [5, 7]) func lastCalibrationTimeParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x00, 0x48]) + Data(repeating: 0xFF, count: length - 5)
+        let result = EversenseE3.GetLastCalibrationTimePacket().parseResponse(data: payload)
+        #expect(result.time.hour == 9)
+        #expect(result.time.minute == 0)
+        #expect(result.time.second == 0)
+    }
+
+    @Test(arguments: 0 ..< 5) func nextCalibrationTimeRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x00, 0x48])
+        let result = EversenseE3.GetNextCalibrationTimePacket().parseResponse(data: payload.prefix(length))
+        #expect(result.time.hour == nil)
+        #expect(result.time.minute == nil)
+        #expect(result.time.second == nil)
+    }
+
+    @Test(arguments: [5, 7]) func nextCalibrationTimeParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x00, 0x48]) + Data(repeating: 0xFF, count: length - 5)
+        let result = EversenseE3.GetNextCalibrationTimePacket().parseResponse(data: payload)
+        #expect(result.time.hour == 9)
+        #expect(result.time.minute == 0)
+        #expect(result.time.second == 0)
+    }
+
+    @Test(arguments: 0 ..< 5) func highGlucoseAlarmRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x64, 0x00]) // 100
+        let result = EversenseE3.GetHighGlucoseAlarmPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.valueInMgDl == 0)
+    }
+
+    @Test(arguments: [5, 7]) func highGlucoseAlarmParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x64, 0x00]) + Data(repeating: 0xFF, count: length - 5)
+        let result = EversenseE3.GetHighGlucoseAlarmPacket().parseResponse(data: payload)
+        #expect(result.valueInMgDl == 100)
+    }
+
+    @Test(arguments: 0 ..< 5) func lowGlucoseAlarmRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x64, 0x00])
+        let result = EversenseE3.GetLowGlucoseAlarmPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.valueInMgDl == 0)
+    }
+
+    @Test(arguments: [5, 7]) func lowGlucoseAlarmParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x64, 0x00]) + Data(repeating: 0xFF, count: length - 5)
+        let result = EversenseE3.GetLowGlucoseAlarmPacket().parseResponse(data: payload)
+        #expect(result.valueInMgDl == 100)
+    }
+
+    @Test(arguments: 0 ..< 5) func predictiveFallingThresholdRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x64, 0x00])
+        let result = EversenseE3.GetPredictiveFallingThresholdPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.value == 0)
+    }
+
+    @Test(arguments: [5, 7]) func predictiveFallingThresholdParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x64, 0x00]) + Data(repeating: 0xFF, count: length - 5)
+        let result = EversenseE3.GetPredictiveFallingThresholdPacket().parseResponse(data: payload)
+        #expect(result.value == 100)
+    }
+
+    @Test(arguments: 0 ..< 5) func predictiveRisingThresholdRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x64, 0x00])
+        let result = EversenseE3.GetPredictiveRisingThresholdPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.value == 0)
+    }
+
+    @Test(arguments: [5, 7]) func predictiveRisingThresholdParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x64, 0x00]) + Data(repeating: 0xFF, count: length - 5)
+        let result = EversenseE3.GetPredictiveRisingThresholdPacket().parseResponse(data: payload)
+        #expect(result.value == 100)
+    }
+
+    @Test(arguments: 0 ..< 7) func versionExtendedRejectsTruncatedPayload(length: Int) {
+        let payload = flashHeader + Data([0x31, 0x32, 0x33, 0x34]) // "1234"
+        let result = EversenseE3.GetVersionExtendedPacket().parseResponse(data: payload.prefix(length))
+        #expect(result.extVersion.isEmpty)
+    }
+
+    @Test(arguments: [7, 9]) func versionExtendedParsesWellFormedPayload(length: Int) {
+        let payload = flashHeader + Data([0x31, 0x32, 0x33, 0x34]) + Data(repeating: 0xFF, count: length - 7)
+        let result = EversenseE3.GetVersionExtendedPacket().parseResponse(data: payload)
+        #expect(result.extVersion == "1234")
+    }
+
     // MARK: - BasePacket start clamp
 
     @Test func payloadClampsStartToReceivedLength() {
@@ -479,5 +795,43 @@ struct E3PacketBoundsTests {
         let data = BinaryOperations.toTimeZoneArray()
         #expect(data.count == 2)
         #expect(data == BinaryOperations.timeZoneArray(offsetSeconds: abs(TimeZone.current.secondsFromGMT())))
+    }
+
+    // MARK: - BinaryOperations date encoding
+
+    private static func date(year: Int, month: Int, day: Int) -> Date {
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        return Calendar.current.date(from: components) ?? Date(timeIntervalSince1970: UNIX_2000)
+    }
+
+    @Test func toDateArrayEncodesValidDates() {
+        // 2026-03-15: byte1 = (3 << 5) | 15, byte2 = (26 << 1) | 0. Valid
+        // dates must encode byte-identically to the pre-clamp implementation.
+        #expect(BinaryOperations.toDateArray(date: Self.date(year: 2026, month: 3, day: 15)) == Data([0x6F, 0x34]))
+        // Year 2000 is the base of the wire field.
+        #expect(BinaryOperations.toDateArray(date: Self.date(year: 2000, month: 1, day: 1)) == Data([0x21, 0x00]))
+    }
+
+    @Test func toDateArraySaturatesOutOfRangeYears() {
+        // UInt8(year - 2000) trapped for pre-2000 dates; they saturate to 0.
+        // 1999-06-15: byte1 = (6 << 5) | 15, byte2 = (0 << 1) | 0.
+        #expect(BinaryOperations.toDateArray(date: Self.date(year: 1999, month: 6, day: 15)) == Data([0xCF, 0x00]))
+
+        let distantPast = BinaryOperations.toDateArray(date: .distantPast)
+        #expect(distantPast.count == 2)
+        #expect((distantPast[1] & 0xFE) == 0) // year bits saturated to 0
+
+        // Far-future dates saturate to year 255 (2255); the 7-bit year field
+        // wraps as it always did: (255 << 1) & 0xFF == 254. (NaN does not
+        // apply: Calendar components are Int, not Double.)
+        let distantFuture = BinaryOperations.toDateArray(date: .distantFuture)
+        #expect(distantFuture.count == 2)
+        #expect((distantFuture[1] & 0xFE) == 0xFE)
+
+        // Year 2255 is the top of the wire field.
+        #expect(BinaryOperations.toDateArray(date: Self.date(year: 2255, month: 1, day: 1)) == Data([0x21, 0xFE]))
     }
 }

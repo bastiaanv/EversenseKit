@@ -31,7 +31,11 @@ enum BinaryOperations {
     }
 
     static func toDateArray(date: Date) -> Data {
-        let year = UInt8(Calendar.current.component(.year, from: date) - 2000)
+        // Calendar components are Int, so no isFinite check applies; UInt8(...)
+        // traps outside 0...255, which a pre-2000 or far-future date produces.
+        // Saturate into the wire field range (years 2000...2255) instead; valid
+        // dates encode byte-identically.
+        let year = UInt8(min(max(Calendar.current.component(.year, from: date) - 2000, 0), 255))
         let month = UInt8(Calendar.current.component(.month, from: date))
         let day = UInt8(Calendar.current.component(.day, from: date))
 
