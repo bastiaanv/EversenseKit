@@ -250,6 +250,11 @@ struct TransmitterSettingsView: View {
                 Toggle(isOn: valueToggle) {
                     labelToggle
                 }
+                .onChange(of: valueToggle.wrappedValue) { _, isOn in
+                    if !isOn {
+                        statePicker.wrappedValue = false
+                    }
+                }
 
                 if valueToggle.wrappedValue {
                     HStack {

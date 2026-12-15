@@ -20,24 +20,7 @@ class CalibrationHistoryViewModel: ObservableObject {
     @Published var isLoading = true
     @Published var history: [CalibrationGroup] = []
 
-    private var dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        return formatter
-    }()
-
-    private var timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
-    private var timeFormatterE3: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter
-    }()
+    private var fetchTask: Task<Void, Never>?
 
     private let glucosePreference: DisplayGlucosePreference
     private let logger = EversenseLogger(category: "CalibrationHistoryViewModel")
@@ -47,16 +30,45 @@ class CalibrationHistoryViewModel: ObservableObject {
         self.glucosePreference = glucosePreference
     }
 
+    deinit {
+        fetchTask?.cancel()
+    }
+
     func start() {
         guard let cgmManager = cgmManager else {
             logger.error("No CGMManager...")
             return
         }
 
-        Task {
+        // Task-local: DateFormatter is not thread-safe across concurrent fetches.
+        let dateFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            return formatter
+        }()
+
+        let timeFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.timeStyle = .short
+            return formatter
+        }()
+
+        let timeFormatterE3: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.timeStyle = .short
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            return formatter
+        }()
+
+        fetchTask?.cancel()
+        fetchTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+
             await MainActor.run {
-                isLoading = true
-                history = []
+                self.isLoading = true
+                self.history = []
             }
 
             do {
@@ -75,8 +87,8 @@ class CalibrationHistoryViewModel: ObservableObject {
                     guard range.from <= range.to else {
                         logger.warning("[365] No pages to fetch...")
                         await MainActor.run {
-                            isLoading = false
-                            history = []
+                            self.isLoading = false
+                            self.history = []
                         }
                         return
                     }
@@ -98,8 +110,8 @@ class CalibrationHistoryViewModel: ObservableObject {
                         )
 
                         let date = dateFormatter.string(from: item.datetime)
-                        if let index = tempHistory.firstIndex(where: { $0.date == date }) {
-                            tempHistory[index].items.append(historyItem)
+                        if let groupIndex = tempHistory.firstIndex(where: { $0.date == date }) {
+                            tempHistory[groupIndex].items.append(historyItem)
                         } else {
                             tempHistory.append(CalibrationGroup(
                                 date: date,
@@ -109,8 +121,8 @@ class CalibrationHistoryViewModel: ObservableObject {
                     }
 
                     await MainActor.run { [tempHistory] in
-                        isLoading = false
-                        history = tempHistory
+                        self.isLoading = false
+                        self.history = tempHistory
                     }
                 } else {
                     logger.info("[E3] sending GetLogRangePacket...")
@@ -120,11 +132,11 @@ class CalibrationHistoryViewModel: ObservableObject {
                     logger.info("[E3] Got range - from: \(rangeResponse.rangeFrom), to: \(rangeResponse.rangeTo)")
                     let range = RangeCalculator.calculateRange(rangeFrom: rangeResponse.rangeFrom, rangeTo: rangeResponse.rangeTo)
 
-                    guard range.from <= range.to else {
+                    guard range.from <= range.to, range.to <= UInt32(UInt16.max) else {
                         logger.warning("[E3] No pages to fetch...")
                         await MainActor.run {
-                            isLoading = false
-                            history = []
+                            self.isLoading = false
+                            self.history = []
                         }
                         return
                     }
@@ -143,8 +155,8 @@ class CalibrationHistoryViewModel: ObservableObject {
                         )
 
                         let date = dateFormatter.string(from: item.datetime)
-                        if let index = tempHistory.firstIndex(where: { $0.date == date }) {
-                            tempHistory[index].items.append(historyItem)
+                        if let groupIndex = tempHistory.firstIndex(where: { $0.date == date }) {
+                            tempHistory[groupIndex].items.append(historyItem)
                         } else {
                             tempHistory.append(CalibrationGroup(
                                 date: date,
@@ -154,12 +166,15 @@ class CalibrationHistoryViewModel: ObservableObject {
                     }
 
                     await MainActor.run { [tempHistory] in
-                        isLoading = false
-                        history = tempHistory
+                        self.isLoading = false
+                        self.history = tempHistory
                     }
                 }
             } catch {
                 logger.error("Failed to fetch calibration history: \(error)")
+                await MainActor.run {
+                    self.isLoading = false
+                }
             }
         }
     }

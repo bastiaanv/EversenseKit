@@ -61,6 +61,10 @@ extension EversenseCGMManager: CGMManagerUI {
            nextCalibration.addingTimeInterval(.days(-1)) <= Date.now
         {
             let total = nextCalibration.timeIntervalSince(lastCalibration)
+            guard total > 0 else {
+                return nil
+            }
+
             return EversenseLifecycleProgress(
                 percentComplete: max(1 - nextCalibration.timeIntervalSinceNow / total, 0),
                 progressState: Date.now >= nextCalibration ? .critical : .warning

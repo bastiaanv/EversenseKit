@@ -8,12 +8,16 @@ struct PickerSettings {
 
 enum PickerGenerator {
     static func generatePickerValues(setting: PickerSettings, units: LoopUnit, roundedFormat: String = "%.1f") -> [Double] {
-        var values: [Double] = []
-        var currentValue = setting.min
+        // Index-based: repeated += accumulates float drift; step <= 0 never terminates.
+        guard setting.step > 0, setting.max >= setting.min else {
+            return []
+        }
 
-        while currentValue <= setting.max {
-            values.append(currentValue)
-            currentValue += setting.step
+        let count = Int(((setting.max - setting.min) / setting.step).rounded()) + 1
+        var values: [Double] = []
+
+        for index in 0..<count {
+            values.append(setting.min + Double(index) * setting.step)
         }
 
         // Glucose values are stored as mg/dl values, so Integers.

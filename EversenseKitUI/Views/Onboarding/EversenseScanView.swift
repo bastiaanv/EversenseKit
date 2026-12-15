@@ -42,6 +42,9 @@ struct EversenseScanView: View {
                 viewModel.stopScan()
             }
         }
+        .onDisappear {
+            viewModel.stopScan()
+        }
     }
 
     @ViewBuilder private var content: some View {

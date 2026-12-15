@@ -44,6 +44,7 @@ struct CalibrationView: View {
                             }
                         } label: { EmptyView() }
                             .pickerStyle(.wheel)
+                            .disabled(viewModel.isLoading)
                             .padding(.horizontal)
                     }
                 }

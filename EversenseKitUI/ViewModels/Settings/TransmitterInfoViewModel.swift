@@ -36,8 +36,10 @@ extension TransmitterInfoViewModel: StateObserver {
     func stateDidUpdate(_ state: EversenseCGMState) {
         transmitterName = state.bleNameString ?? ""
         currentPhase = state.calibrationPhase.getTitle(calibrationMode: state.calibrationMode)
-        insertionDate = dateFormatter.string(from: state.activatedAt)
-        insertionTime = timeFormatter.string(from: state.activatedAt)
+        if state.activatedAt != Date.distantPast {
+            insertionDate = dateFormatter.string(from: state.activatedAt)
+            insertionTime = timeFormatter.string(from: state.activatedAt)
+        }
         signalStrength = state.signalStrength.title
 
         if state.batteryPercentage == 255 {
