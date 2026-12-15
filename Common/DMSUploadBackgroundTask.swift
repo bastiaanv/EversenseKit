@@ -2,8 +2,7 @@ import UIKit
 
 /// Runs an async operation while holding a UIKit background task assertion, giving the DMS
 /// network requests time to finish after the CGM fetch callback has already returned.
-/// Expiration cancels the operation and releases the assertion exactly once; queued DMS
-/// data stays queued and is retried on the next sync.
+/// Expiration cancels the operation and releases the assertion exactly once; queued DMS data stays queued and is retried on the next sync.
 enum DMSUploadBackgroundTask {
     static func run(_ operation: @escaping () async -> Void) async {
         await run(
@@ -25,8 +24,7 @@ enum DMSUploadBackgroundTask {
         )
     }
 
-    /// The UIKit boundary is injected so tests can drive expiration and
-    /// cancellation without an app process.
+    /// The UIKit boundary is injected so tests can drive expiration and cancellation without an app process.
     static func run(
         _ operation: @escaping () async -> Void,
         begin: (@escaping () -> Void) async -> UIBackgroundTaskIdentifier,
@@ -51,8 +49,7 @@ enum DMSUploadBackgroundTask {
     }
 }
 
-/// Exactly-once release: expiration (which may fire before the ID is attached)
-/// and the completion path can race.
+/// Exactly-once release: expiration (which may fire before the ID is attached) and the completion path can race.
 private final class BackgroundAssertion: @unchecked Sendable {
     private let lock = NSLock()
     private var taskID: UIBackgroundTaskIdentifier = .invalid
