@@ -83,10 +83,29 @@ extension Eversense365 {
         /// 00 00 00 00 -> AccelerometerYAxis
         /// 00 00 00 00 -> AccelerometerZAxis
         func parseResponse(data: Data) -> Eversense365.GetGlucoseDataResponse {
+            guard data.count >= Offset.SENSOR_ID_LENGTH + 1 else {
+                logger.error("Glucose data response too short - count: \(data.count)")
+                return Self.failedResponse
+            }
+
             var sensorIdLength = Int(data[Offset.SENSOR_ID_LENGTH])
             if sensorIdLength == 0x00 {
                 // value fetched during GetSensorInformation
                 sensorIdLength = Eversense365.sensorIdLength
+            }
+
+            // The raw prefix is a fixed 193 bytes; the remaining offsets shift with
+            // the sensor ID length. Require both before reading.
+            let requiredLength = max(
+                193,
+                Offset.TREND_DIRECTION + sensorIdLength + 1,
+                Offset.SENSOR_ID + sensorIdLength
+            )
+            guard data.count >= requiredLength else {
+                logger.error(
+                    "Glucose data response too short for sensor ID length \(sensorIdLength) - count: \(data.count)"
+                )
+                return Self.failedResponse
             }
 
             return GetGlucoseDataResponse(
@@ -104,6 +123,17 @@ extension Eversense365 {
                 sensorId: Data(data.subdata(in: Offset.SENSOR_ID ..< Offset.SENSOR_ID + sensorIdLength))
             )
         }
+
+        /// Empty result for a truncated/corrupted response. 0xFFFF is rejected by
+        /// the caller's `< 0x01C2` sanity check, so a failed parse can never be
+        /// mistaken for a real reading.
+        private static let failedResponse = GetGlucoseDataResponse(
+            trend: .flat,
+            glucoseDatetime: Date.fromUnix2000(data: Data()),
+            glucoseInMgDl: 0xFFFF,
+            raw: "",
+            sensorId: Data()
+        )
 
         func getTrend(value: UInt8) -> GlucoseTrend {
             switch value {
@@ -132,7 +162,6 @@ extension Eversense365 {
             static let CURRENT_DATETIME_START = 2
             static let CURRENT_DATETIME_END = 10
 
-            static let SENSOR_TYPE = 10
             static let SENSOR_ID_LENGTH = 11
             static let SENSOR_ID = 11
 
@@ -140,26 +169,8 @@ extension Eversense365 {
             static let GLUCOSE_DATETIME_END = 20
 
             static let GLUCOSE = 20
-            static let SIGNAL_STRENGTH = 22
-            static let GLUCOSE_UNAVAILABLE = 24
 
-            static let MEASUREMENT_START = 26
-            static let MEASUREMENT_END = 162
-
-            static let TREND_VALUE = 162
             static let TREND_DIRECTION = 164
-            static let SENSOR_TEMPERATURE = 165
-            static let MSP = 169
-            static let MEP_SPIKE = 173
-            static let MEP_LOW_REF = 177
-            static let MEP_DRIFT = 181
-            static let MEP_REF_CHANNEL = 185
-            static let MEP_VALUE = 189
-            static let BATTERY_PERCENTAGE = 193
-            static let TRANSMITTER_TEMPERATURE = 194
-            static let ACCELEROMETER_X_AXIS = 198
-            static let ACCELEROMETER_Y_AXIS = 202
-            static let ACCELEROMETER_Z_AXIS = 206
         }
     }
 }

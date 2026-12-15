@@ -97,6 +97,11 @@ extension Eversense365 {
         /// 34 -> Battery Temp Thresh Mode Change
         /// 44 -> Battery Temp Thresh Warn
         func parseResponse(data: Data) -> GetPatientSettingsResponse {
+            guard data.count >= Offset.ALARM_LOW_GLUCOSE_REPEAT_INTERVAL + 1 else {
+                logger.error("Patient settings response too short - count: \(data.count)")
+                return Self.failedResponse
+            }
+
             let disconnectTimeout = UInt16(data[Offset.DISCONNECT_TIMEOUT]) | (UInt16(data[Offset.DISCONNECT_TIMEOUT + 1]) << 8)
 
             return GetPatientSettingsResponse(
@@ -124,14 +129,31 @@ extension Eversense365 {
             )
         }
 
+        /// Empty result for a truncated/corrupted response.
+        private static let failedResponse = GetPatientSettingsResponse(
+            vibrateMode: false,
+            disconnectTimeout: .seconds(0),
+            highGlucoseEnabled: false,
+            highGlucoseAlarmInMgDl: 0,
+            lowGlucoseAlarmInMgDl: 0,
+            predictionLowEnabled: false,
+            predictionHighEnabled: false,
+            predictionFallingInterval: .minutes(0),
+            predictionRisingInterval: .minutes(0),
+            predictionFallingThreshold: 0,
+            predictionRisingThreshold: 0,
+            rateFallingEnabled: false,
+            rateRisingEnabled: false,
+            rateFallingThreshold: 0,
+            rateRisingThreshold: 0,
+            repeatLowTimeout: .minutes(0),
+            repeatHighTimeout: .minutes(0)
+        )
+
         enum Offset {
             static let TRANSMITTER_NAME_START = 2
             static let TRANSMITTER_NAME_END = 27
 
-            static let RECENT_MMA_VERSION_START = 27
-            static let RECENT_MMA_VERSION_END = 43
-
-            static let IS_CLINICAL_MODE_ENABLED = 43
             static let IS_DO_NOT_DISTURB_ENABLED = 44
             static let DISCONNECT_TIMEOUT = 45
             static let LOW_SUGAR_TARGET = 47
@@ -149,7 +171,6 @@ extension Eversense365 {
             static let ALARM_HIGH_GLUCOSE_REPEAT_INTERVAL = 62
             static let ALARM_LOW_GLUCOSE_THRESHOLD = 63
             static let ALARM_LOW_GLUCOSE_REPEAT_INTERVAL = 65
-            static let BATTERY_TEMP_THRESH_MODE_CHANGE = 66
             static let BATTERY_TEMP_THRESH_WARN = 67
         }
     }

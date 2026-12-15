@@ -133,6 +133,11 @@ enum CommandOperations {
     }
 
     static func writeFourByteSerialFlashRegister(memoryAddress: FlashMemory, data: Data) -> Data {
+        // Indexing below would trap on a short payload; send no request instead.
+        guard data.count >= 4 else {
+            return Data()
+        }
+
         var data = Data([
             0x2F,
             UInt8(memoryAddress.rawValue & 0xFF),
@@ -150,6 +155,11 @@ enum CommandOperations {
     }
 
     static func writeTwoByteSerialFlashRegister(memoryAddress: FlashMemory, data: Data) -> Data {
+        // Indexing below would trap on a short payload; send no request instead.
+        guard data.count >= 2 else {
+            return Data()
+        }
+
         var data =
             Data([
                 0x2D,
@@ -166,6 +176,11 @@ enum CommandOperations {
     }
 
     static func writeSingleByteSerialFlashRegister(memoryAddress: FlashMemory, data: Data) -> Data {
+        // Indexing below would trap on a short payload; send no request instead.
+        guard data.count >= 1 else {
+            return Data()
+        }
+
         var data =
             Data([
                 0x2B,

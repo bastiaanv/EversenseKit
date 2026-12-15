@@ -42,14 +42,21 @@ extension Eversense365 {
         /// 17 04 19 -> Alarm 2: SensorRetiringSoon6Alarm
         /// 04 07 09 -> Alarm 3: SensorLowTemperatureAlarm
         func parseResponse(data: Data) -> GetActiveAlarmsResponse {
+            guard data.count > Offset.NoOfAlerts else {
+                logger.error("Active alarms response too short - count: \(data.count)")
+                return GetActiveAlarmsResponse(count: 0, alarms: [])
+            }
+
             let count = data[Offset.NoOfAlerts]
             var alarms: [ActiveAlarm] = []
 
             for i in 0 ..< Int(count) {
                 let offsetStart = i * 3 + 3
-                guard data.count >= offsetStart + 2 else {
+                // An alarm reads through offsetStart + 2 (code, flag, priority).
+                guard data.count >= offsetStart + 3 else {
+                    // Alarm payloads can contain health data: log the length only.
                     let message =
-                        "Missing data for alarms - data: \(data.hexString()), count: \(count), offsetStart: \(offsetStart)"
+                        "Missing data for alarms - \(data.count) bytes, count: \(count), offsetStart: \(offsetStart)"
                     logger.warning(message)
                     break
                 }
@@ -72,11 +79,6 @@ extension Eversense365 {
 
         enum Offset {
             static let NoOfAlerts = 2
-
-            // Offset within the chunk
-            static let Code = 0
-            static let Flag = 1
-            static let Priority = 2
         }
     }
 }

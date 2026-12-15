@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetCurrentCalibrationPhaseResponse {
-            GetCurrentCalibrationPhaseResponse(
+            guard data.count >= start + 1 else {
+                logger.error("Current calibration phase response too short - count: \(data.count)")
+                return GetCurrentCalibrationPhaseResponse(phase: .UNKNOWN)
+            }
+
+            return GetCurrentCalibrationPhaseResponse(
                 phase: CalibrationPhase(rawValue: data[start]) ?? .UNKNOWN
             )
         }

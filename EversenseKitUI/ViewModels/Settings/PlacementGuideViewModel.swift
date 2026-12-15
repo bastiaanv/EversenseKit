@@ -5,7 +5,18 @@ class PlacementGuideViewModel: ObservableObject {
     @Published var strengthRaw: UInt16 = 0
     @Published var lastUpdate = ""
 
-    private var running = true
+    /// Guards `running`: written by `stop()` on the main thread and read by the
+    /// polling loop on a background queue. A queue cannot confine it because the
+    /// loop blocks (Thread.sleep) for its whole lifetime, so a stop enqueued on
+    /// the same queue would never be observed.
+    private let runningLock = NSLock()
+    private var _running = true
+
+    private var running: Bool {
+        runningLock.lock()
+        defer { runningLock.unlock() }
+        return _running
+    }
 
     private let dateFormatter = {
         let formatter = DateFormatter()
@@ -32,38 +43,42 @@ class PlacementGuideViewModel: ObservableObject {
     }
 
     public func stop() {
-        running = false
+        runningLock.lock()
+        defer { runningLock.unlock() }
+        _running = false
+    }
+
+    deinit {
+        stop()
     }
 
     private func updateSignalStrength(cgmManager: EversenseCGMManager) {
-        guard running else {
+        while running {
             if cgmManager.state.is365 {
-                Eversense365.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
+                if let response = Eversense365.updateSignalStrength(cgmManager: cgmManager) {
+                    DispatchQueue.main.async {
+                        self.lastUpdate = self.dateFormatter.string(from: Date.now)
+                        self.strength = response.signalStrength
+                        self.strengthRaw = min(response.rawValue, 100)
+                    }
+                }
             } else {
-                EversenseE3.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
+                if let response = EversenseE3.updateSignalStrength(cgmManager: cgmManager) {
+                    DispatchQueue.main.async {
+                        self.lastUpdate = self.dateFormatter.string(from: Date.now)
+                        self.strength = response.signalStrength
+                        self.strengthRaw = min(response.rawValue / 20, 100)
+                    }
+                }
             }
-            return
+
+            Thread.sleep(forTimeInterval: .seconds(0.5))
         }
 
         if cgmManager.state.is365 {
-            if let response = Eversense365.updateSignalStrength(cgmManager: cgmManager) {
-                DispatchQueue.main.async {
-                    self.lastUpdate = self.dateFormatter.string(from: Date.now)
-                    self.strength = response.signalStrength
-                    self.strengthRaw = min(response.rawValue, 100)
-                }
-            }
+            Eversense365.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
         } else {
-            if let response = EversenseE3.updateSignalStrength(cgmManager: cgmManager) {
-                DispatchQueue.main.async {
-                    self.lastUpdate = self.dateFormatter.string(from: Date.now)
-                    self.strength = response.signalStrength
-                    self.strengthRaw = response.rawValue / 20
-                }
-            }
+            EversenseE3.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
         }
-
-        Thread.sleep(forTimeInterval: .seconds(0.5))
-        updateSignalStrength(cgmManager: cgmManager)
     }
 }

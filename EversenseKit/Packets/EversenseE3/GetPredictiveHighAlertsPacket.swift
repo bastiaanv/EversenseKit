@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetPredictiveHighAlertsResponse {
-            GetPredictiveHighAlertsResponse(
+            guard data.count >= start + 1 else {
+                logger.error("Predictive high alerts response too short - count: \(data.count)")
+                return GetPredictiveHighAlertsResponse(value: false)
+            }
+
+            return GetPredictiveHighAlertsResponse(
                 value: data[start] == 0x55
             )
         }

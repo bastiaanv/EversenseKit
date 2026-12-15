@@ -220,10 +220,10 @@ protocol BasePacket<T> {
     func parseResponse(data: Data) -> T
 }
 
+private let basePacketLogger = EversenseLogger(category: "BasePacket")
+
 extension BasePacket {
-    private var logger: EversenseLogger {
-        EversenseLogger(category: "BasePacket")
-    }
+    private var logger: EversenseLogger { basePacketLogger }
 
     var start: Int {
         if responseId != nil {
@@ -241,10 +241,19 @@ extension BasePacket {
         }
     }
 
+    /// The response payload after the header offset, with `start` clamped to the
+    /// received length: a truncated packet yields a shorter (possibly empty)
+    /// slice instead of an out-of-bounds range. `start` is consumed exclusively
+    /// by the E3 parsers, which add their own per-field length guards.
+    func payload(of data: Data) -> Data {
+        data.subdata(in: min(start, data.count) ..< data.count)
+    }
+
     func checkPacket(data: Data, doChecksum: Bool) -> Bool {
         // Minlength of a packet is 2
         guard data.count >= 2 else {
-            logger.error("Response is too short - data: \(data.hexString())")
+            // Response payloads can contain health data: log the length only.
+            logger.error("Response is too short - \(data.count) bytes")
             return false
         }
 
@@ -263,6 +272,13 @@ extension BasePacket {
 
         if !doChecksum {
             return true
+        }
+
+        // The checksum covers everything before the trailing two bytes; a bare
+        // two-byte packet carries no payload and must never pass verification.
+        guard data.count >= 3 else {
+            logger.error("Response too short for checksum - \(data.count) bytes")
+            return false
         }
 
         let packet = Data(data.dropLast(2))

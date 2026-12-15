@@ -43,27 +43,44 @@ extension Eversense365 {
         /// 7c ee aa 3f
         /// 00
         func parseResponse(data: Data) -> Eversense365.GetSignalStrenghtResponse {
+            guard data.count >= Offset.SENSOR_ID_LEN_END else {
+                logger.error("Signal strength response too short - count: \(data.count)")
+                return Self.failedResponse
+            }
+
             let sensorIdLength = Int(data[Offset.SENSOR_ID_LEN_START])
+            let couplingStart = Offset.SIGNAL_COUPLING_START + sensorIdLength
+            let couplingEnd = Offset.SIGNAL_COUPLING_END + sensorIdLength
+
+            guard data.count >= couplingEnd else {
+                logger.error(
+                    "Signal strength response too short for sensor ID length \(sensorIdLength) - count: \(data.count)"
+                )
+                return Self.failedResponse
+            }
+
             let signalCoupling = UInt32(
                 data
-                    .subdata(
-                        in: (Offset.SIGNAL_COUPLING_START + sensorIdLength) ..<
-                            (Offset.SIGNAL_COUPLING_END + sensorIdLength)
-                    )
-                    .toUInt64()
+                    .subdata(in: couplingStart ..< couplingEnd)
+                    .toUInt64() ?? 0
             )
-            let actualSignalStrength = Int(Float(bitPattern: signalCoupling) * 100)
+
+            // Any bit pattern is a valid Float (NaN, infinities, huge values); the
+            // scaling and narrowing must not trap on garbage input.
+            let coupling = Float(bitPattern: signalCoupling)
+            let scaled = coupling.isFinite ? coupling * 100 : 0
+            let actualSignalStrength = Int(min(max(scaled, -65_536), 65_536))
 
             return GetSignalStrenghtResponse(
-                rawValue: UInt16(actualSignalStrength),
+                rawValue: UInt16(clamping: actualSignalStrength),
                 signalStrength: SignalStrength.from365(value: actualSignalStrength)
             )
         }
 
-        enum Offset {
-            static let SENSOR_TYPE_START = 2
-            static let SENSOR_TYPE_END = 3
+        /// Empty result for a truncated/corrupted response.
+        private static let failedResponse = GetSignalStrenghtResponse(rawValue: 0, signalStrength: .NoSignal)
 
+        enum Offset {
             static let SENSOR_ID_LEN_START = 3
             static let SENSOR_ID_LEN_END = 4
 
@@ -71,17 +88,8 @@ extension Eversense365 {
             static let SENSOR_ID_START = 4
             static let SENSOR_ID_END = 4
 
-            static let TIMESTAMP_START = 4
-            static let TIMESTAMP_END = 12
-
-            static let SIGNAL_STRENGTH_START = 12
-            static let SIGNAL_STRENGTH_END = 14
-
             static let SIGNAL_COUPLING_START = 14
             static let SIGNAL_COUPLING_END = 18
-
-            static let PLACEMENT_START = 18
-            static let PLACEMENT_END = 19
         }
     }
 }

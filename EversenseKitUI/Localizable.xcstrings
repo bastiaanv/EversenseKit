@@ -27847,7 +27847,7 @@
         }
       }
     },
-    "The eversense E3 is a 90 day or 180 day implant transmitter. The first Eversense implantable device build by Senseonics" : {
+    "The eversense E3 is a 90 day or 180 day implant transmitter. The first Eversense implantable device built by Senseonics" : {
       "comment" : "Eversense E3 description",
       "extractionState" : "manual",
       "localizations" : {
@@ -27878,7 +27878,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The eversense E3 is a 90 day or 180 day implant transmitter. The first Eversense implantable device build by Senseonics"
+            "value" : "The eversense E3 is a 90 day or 180 day implant transmitter. The first Eversense implantable device built by Senseonics"
           }
         },
         "es" : {

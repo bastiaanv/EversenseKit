@@ -1,6 +1,10 @@
 import Foundation
 
 extension EversenseCGMManager {
+    /// Lock order: `dmsQueue` → `stateLock`. Everything that touches
+    /// `readingsToUpload` & friends goes through `dmsQueue.sync`, and the state
+    /// lock may be taken inside those blocks; never take `dmsQueue` while
+    /// holding the state lock.
     func enqueueForDMS(_ samples: [CGMReading]) {
         dmsQueue.sync {
             var queuedCount = 0
@@ -59,14 +63,14 @@ extension EversenseCGMManager {
                 self.logger.warning("Failed to upload current reading: \(String(describing: currentResult))")
             }
 
-            let (hasReportedAppValues, readings, batteryReadings, essentailLogs, rawGlucoseLogs) = self.dmsQueue.sync {
+            let (hasReportedAppValues, readings, batteryReadings, essentialLogs, rawGlucoseLogs) = self.dmsQueue.sync {
                 self
                     .withState {
                         (
                             $0.hasReportedAppValues,
                             $0.readingsToUpload,
                             $0.batteryReadingsToUpload,
-                            $0.essentailLogsToUpload,
+                            $0.essentialLogsToUpload,
                             $0.rawGlucoseReadingsToUpload
                         ) }
             }
@@ -74,7 +78,7 @@ extension EversenseCGMManager {
             let uploadBatchSize = self.withState { $0.uploadBatchSize }
 
             if !hasReportedAppValues {
-                handleDMSResult(name: "appValues", count: 0, result: await DMSApi.uploadAppValues(cgmManager: self)) {
+                self.handleDMSResult(name: "appValues", count: 0, result: await DMSApi.uploadAppValues(cgmManager: self)) {
                     self.dmsQueue.sync {
                         self.updateState { state in
                             state.hasReportedAppValues = true
@@ -84,7 +88,7 @@ extension EversenseCGMManager {
             }
 
             if readings.count >= uploadBatchSize {
-                handleDMSResult(name: "reading(s)", count: readings.count, result: await DMSApi.uploadDeviceEvents(
+                self.handleDMSResult(name: "reading(s)", count: readings.count, result: await DMSApi.uploadDeviceEvents(
                     cgmManager: self,
                     readings: readings,
                     calibrations: [],
@@ -104,7 +108,7 @@ extension EversenseCGMManager {
             }
 
             if batteryReadings.count >= uploadBatchSize {
-                handleDMSResult(name: "battery log(s)", count: batteryReadings.count, result: await DMSApi.uploadBatteryLogs(
+                self.handleDMSResult(name: "battery log(s)", count: batteryReadings.count, result: await DMSApi.uploadBatteryLogs(
                     cgmManager: self,
                     batteryLogs: batteryReadings
                 )) {
@@ -119,16 +123,16 @@ extension EversenseCGMManager {
                 }
             }
 
-            if essentailLogs.count >= uploadBatchSize {
-                handleDMSResult(name: "essentail log(s)", count: essentailLogs.count, result: await DMSApi.uploadEssentailLogs(
+            if essentialLogs.count >= uploadBatchSize {
+                self.handleDMSResult(name: "essential log(s)", count: essentialLogs.count, result: await DMSApi.uploadEssentialLogs(
                     cgmManager: self,
-                    essentailLogs: essentailLogs
+                    essentialLogs: essentialLogs
                 )) {
-                    let uploadedMax = essentailLogs.map(\.datetime).max()
+                    let uploadedMax = essentialLogs.map(\.datetime).max()
                     self.dmsQueue.sync {
                         self.updateState { state in
                             if let uploadedMax {
-                                state.essentailLogsToUpload.removeAll { $0.datetime <= uploadedMax }
+                                state.essentialLogsToUpload.removeAll { $0.datetime <= uploadedMax }
                             }
                         }
                     }
@@ -136,7 +140,7 @@ extension EversenseCGMManager {
             }
 
             if rawGlucoseLogs.count >= uploadBatchSize {
-                handleDMSResult(
+                self.handleDMSResult(
                     name: "rawGlucose log(s)",
                     count: rawGlucoseLogs.count,
                     result: await DMSApi.uploadAlgorithmLogs(cgmManager: self, rawGlucoseLogs: rawGlucoseLogs)

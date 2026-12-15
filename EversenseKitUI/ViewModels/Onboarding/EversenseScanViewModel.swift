@@ -26,7 +26,11 @@ class EversenseScanViewModel: ObservableObject {
     }
 
     func start() {
-        cgmManager.bluetoothManager.scan { item, error in
+        cgmManager.bluetoothManager.scan { [weak self] item, error in
+            guard let self else {
+                return
+            }
+
             if let error = error {
                 DispatchQueue.main.async {
                     self.error = error.describe
@@ -65,16 +69,21 @@ class EversenseScanViewModel: ObservableObject {
         connectingTo = scanItem.name
         cgmManager.bluetoothManager.peripheral = scanItem.peripheral
 
-        cgmManager.bluetoothManager.ensureConnected { error in
-            if let error = error {
-                DispatchQueue.main.async {
-                    self.error = error.describe
-                    self.connectingTo = ""
-                }
+        cgmManager.bluetoothManager.ensureConnected { [weak self] error in
+            guard let self else {
                 return
             }
 
-            self.nextStep()
+            DispatchQueue.main.async {
+                if let error = error {
+                    self.error = error.describe
+                    self.connectingTo = ""
+                    return
+                }
+
+                self.connectingTo = ""
+                self.nextStep()
+            }
         }
     }
 }

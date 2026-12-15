@@ -8,7 +8,7 @@ struct AlertHistoryView: View {
         VStack(alignment: .center) {
             if viewModel.isLoading {
                 ActivityIndicator(isAnimating: .constant(true), style: .large)
-                Text("Loading data...", comment: "loading calibration data")
+                Text("Loading data...", comment: "loading alert data")
             } else {
                 List {
                     ForEach($viewModel.history.reversed()) { group in

@@ -1,5 +1,6 @@
 import HealthKit
 import LoopKit
+import LoopKitUI
 import SwiftUI
 
 class CalibrationViewModel: ObservableObject {
@@ -14,13 +15,13 @@ class CalibrationViewModel: ObservableObject {
     private let logger = EversenseLogger(category: "CalibrationViewModel")
     private let cgmManager: EversenseCGMManager
     private let done: () -> Void
-    private let unit: LoopUnit
+    private let displayGlucosePreference: DisplayGlucosePreference
     public let allowCalibrations = FeatureFlags.ALLOW_CALIBRATION
-    init(cgmManager: EversenseCGMManager, _ unit: LoopUnit, _ done: @escaping () -> Void) {
+    init(cgmManager: EversenseCGMManager, _ displayGlucosePreference: DisplayGlucosePreference, _ done: @escaping () -> Void) {
         self.cgmManager = cgmManager
-        self.unit = unit
+        self.displayGlucosePreference = displayGlucosePreference
         self.done = done
-        glucose = unit == .milligramsPerDeciliter ? 100 : 56
+        glucose = displayGlucosePreference.unit == .milligramsPerDeciliter ? 100 : 56
     }
 
     func calibrate() {
@@ -43,7 +44,7 @@ class CalibrationViewModel: ObservableObject {
                 }
 
                 if cgmManager.state.shouldUploadToEversenseDMS {
-                    self.startDMSUpload(cgmManager: cgmManager, glucose: glucose)
+                    self.startDMSUpload(cgmManager: cgmManager, glucose: glucose, time: time)
                 }
 
                 // Allow Transmitter to process calibration
@@ -66,16 +67,16 @@ class CalibrationViewModel: ObservableObject {
     }
 
     private func getGlucose() -> UInt16 {
-        if unit == .millimolesPerLiter {
-            let mgdl = LoopQuantity(unit: unit, doubleValue: Double(glucose) / 10).doubleValue(for: .milligramsPerDeciliter)
-            return UInt16(mgdl)
+        if displayGlucosePreference.unit == .millimolesPerLiter {
+            let mgdl = LoopQuantity(unit: displayGlucosePreference.unit, doubleValue: Double(glucose) / 10).doubleValue(for: .milligramsPerDeciliter)
+            return UInt16(clamping: Int(mgdl))
         } else {
             return glucose
         }
     }
 
-    private func startDMSUpload(cgmManager: EversenseCGMManager, glucose: UInt16) {
-        Task {
+    private func startDMSUpload(cgmManager: EversenseCGMManager, glucose: UInt16, time: Date) {
+        Task { [weak self] in
             let result = await DMSApi.uploadDeviceEvents(
                 cgmManager: cgmManager,
                 readings: [],
@@ -88,9 +89,11 @@ class CalibrationViewModel: ObservableObject {
                 alerts: []
             )
 
-            if !result.isSuccess {
-                self.logger.warning("Failed to upload device events: \(String(describing: result))")
+            guard let self, !result.isSuccess else {
+                return
             }
+
+            self.logger.warning("Failed to upload device events: \(String(describing: result))")
         }
     }
 }
