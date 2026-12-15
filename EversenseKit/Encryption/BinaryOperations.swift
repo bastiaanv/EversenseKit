@@ -31,10 +31,7 @@ enum BinaryOperations {
     }
 
     static func toDateArray(date: Date) -> Data {
-        // Calendar components are Int, so no isFinite check applies; UInt8(...)
-        // traps outside 0...255, which a pre-2000 or far-future date produces.
-        // Saturate into the wire field range (years 2000...2255) instead; valid
-        // dates encode byte-identically.
+        // UInt8(...) traps outside 0...255 (pre-2000 or far-future dates); saturate into the wire field range instead.
         let year = UInt8(min(max(Calendar.current.component(.year, from: date) - 2000, 0), 255))
         let month = UInt8(Calendar.current.component(.month, from: date))
         let day = UInt8(Calendar.current.component(.day, from: date))
@@ -59,9 +56,7 @@ enum BinaryOperations {
         return timeZoneArray(offsetSeconds: abs(TimeZone.current.secondsFromGMT()))
     }
 
-    /// Encodes a UTC offset given in seconds. The narrowing conversions trap on
-    /// non-finite or out-of-range Doubles, so the components are clamped into
-    /// the field widths the wire format packs (5 hour bits, 6 minute bits).
+    /// Encodes a UTC offset in seconds, clamping components into the wire field widths (5 hour bits, 6 minute bits) so the narrowing conversions cannot trap.
     static func timeZoneArray(offsetSeconds: Int) -> Data {
         let offset = TimeInterval(Double(offsetSeconds))
         let hours = offset.hours

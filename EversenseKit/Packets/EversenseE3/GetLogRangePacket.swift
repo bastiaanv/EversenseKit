@@ -38,8 +38,7 @@ extension EversenseE3 {
         /// 01 00 -> start index
         /// 23 00 -> final index
         func parseResponse(data: Data) -> EversenseE3.GetLogRangeResponse {
-            // The blood glucose layout carries 3-byte indices, the calibration
-            // layout 2-byte ones.
+            // The blood glucose layout carries 3-byte indices, the calibration layout 2-byte ones.
             guard data.count >= start + (type == .bloodGlucose ? 6 : 4) else {
                 logger.error("Log range response too short - count: \(data.count)")
                 return GetLogRangeResponse(rangeFrom: 0, rangeTo: 0)

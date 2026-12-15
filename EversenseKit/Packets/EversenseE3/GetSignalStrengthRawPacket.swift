@@ -47,7 +47,6 @@ extension EversenseE3 {
             return GetSignalStrengthRawResponse(signalStrength: signalStrength, rawValue: value)
         }
 
-        /// Empty result for a truncated/corrupted response.
         private static let failedResponse = GetSignalStrengthRawResponse(signalStrength: .NoSignal, rawValue: 0)
     }
 }

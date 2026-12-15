@@ -33,8 +33,7 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetCurrentGlucoseResponse {
-            // Datetime, glucose and trend fields must all be present; 0xFFFF is
-            // rejected by the caller's sanity check, never read as glucose.
+            // Datetime, glucose and trend fields must all be present; 0xFFFF fails the caller's sanity check.
             guard data.count >= start + 13 else {
                 logger.error("Current glucose response too short - count: \(data.count)")
                 return GetCurrentGlucoseResponse(datetime: .distantPast, glucoseInMgDl: 0xFFFF, trend: .flat)
