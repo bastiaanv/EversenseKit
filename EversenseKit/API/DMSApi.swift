@@ -61,11 +61,23 @@ enum DMSApi {
                 return .other("Could not create URL")
             }
 
+            let ecmsBody = await ECMSAppUpsertRequest(
+                appData: .init(
+                    appName: "MMA", // Server contract: first-party name, not the host app.
+                    appOSVersion: UIDevice.current.systemVersion,
+                    appOs: "iOS",
+                    appReserveField1: Self.generateLocaleTimezone(),
+                    appVersion: hostApp.version,
+                    deviceType: Self.getDeviceType(),
+                    isActive: true
+                )
+            )
+
             return await doUploadRequest(
                 cgmManager: cgmManager,
                 method: "PUT",
                 url: url,
-                body: UploadAppDataRequest(AppData: [body]),
+                body: ecmsBody,
                 ecmsEnvelope: true
             )
         }
@@ -94,11 +106,23 @@ enum DMSApi {
                 return .other("Could not create URL")
             }
 
+            let ecmsBody = ECMSCurrentGlucoseValuesUpsertRequest(
+                currentGlucoseValuesData: .init(
+                    currentGlucose: Int(reading.glucoseInMgDl),
+                    cgTime: dateFormatter.string(from: reading.datetime),
+                    glucoseTrend: mapTrend(reading.trend),
+                    signalStrength: Int(cgmManager.state.signalStrength.rawValue),
+                    batteryStrength: cgmManager.state.batteryPercentage,
+                    unit: 1, // mg/dL
+                    isTransmitterConnected: true
+                )
+            )
+
             return await doUploadRequest(
                 cgmManager: cgmManager,
                 method: "PUT",
                 url: url,
-                body: UploadCurrentGlucoseValuesRequest(CurrentGlucoseValuesData: [body]),
+                body: ecmsBody,
                 ecmsEnvelope: true
             )
         }
