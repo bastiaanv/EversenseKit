@@ -1,11 +1,6 @@
 import Foundation
 
-/// Reads an unsigned integer out of a persisted raw value.
-///
-/// Values that survived a property-list, JSON or keyed-archiving round-trip come
-/// back as `NSNumber`/`Int` instead of the original Swift integer type, so plain
-/// `as? UInt16` casts silently fail. This goes through `NSNumber` and applies an
-/// explicit range check for the requested type instead.
+/// Values that survive a property-list round-trip come back as NSNumber/Int, so plain `as? UInt` casts silently fail.
 func rawUnsignedInteger<T: FixedWidthInteger & UnsignedInteger>(
     _ value: Any?,
     as type: T.Type

@@ -37,8 +37,7 @@ public struct CGMReading: RawRepresentable, Equatable {
 
     public var rawValue: RawValue {
         var encoded: RawValue = [:]
-        // Store as Int: native UInt16 is not a property-list object and does not
-        // survive every persistence round-trip.
+        // Store as Int: native UInt16 is not a property-list object and may not survive round-trips.
         encoded["glucoseInMgDl"] = Int(glucoseInMgDl)
         encoded["datetime"] = datetime
         encoded["trend"] = trend?.rawValue

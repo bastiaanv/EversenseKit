@@ -3,8 +3,7 @@ import Foundation
 enum FeatureFlags {
     private static let allowCalibrationsKey = "EVERSENSE_ALLOW_CALIBRATIONS"
 
-    /// The flag ships in the framework's Info.plist, but a host app may set (or
-    /// override) it in its own; check the main bundle first, then the framework.
+    /// Check the main bundle first: a host app may set or override the flag in its own Info.plist.
     static var bundles: [Bundle] {
         [Bundle.main, Bundle(for: EversenseCGMManager.self)]
     }

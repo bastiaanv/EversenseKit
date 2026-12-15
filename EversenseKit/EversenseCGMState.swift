@@ -259,8 +259,6 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         return value
     }
 
-    /// Decodes upload-queue records, logging any entry that fails to decode
-    /// instead of dropping it silently.
     private static func decodeUploadQueue<Element: RawRepresentable>(
         _ rawElements: [Element.RawValue],
         named queueName: String

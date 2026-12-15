@@ -6,23 +6,15 @@ import Testing
 struct StatePersistenceTests {
     private let date = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    // MARK: - BatteryReadings
-
     @Test(arguments: [UInt32(0), UInt32(65_535), UInt32.max])
     func batteryReadingsRoundTrip(recordId: UInt32) throws {
         let readings = BatteryReadings(value: Data([0xDE, 0xAD, 0xBE, 0xEF]), datetime: date, recordId: recordId)
 
-        // Direct encode/decode.
         #expect(BatteryReadings(rawValue: readings.rawValue) == readings)
 
-        // The stored data must survive a property-list round-trip. This is what
-        // regressed before: `rawValue` shadowed `value` and stored the dictionary
-        // in itself, so the battery data was lost on restore.
         let restored = try Self.plistRoundTrip(readings.rawValue)
         #expect(BatteryReadings(rawValue: restored) == readings)
     }
-
-    // MARK: - CGMReading
 
     @Test(arguments: [UInt16(0), UInt16(120), UInt16.max])
     func cgmReadingRoundTrip(glucoseInMgDl: UInt16) throws {
@@ -33,8 +25,6 @@ struct StatePersistenceTests {
         let restored = try Self.plistRoundTrip(reading.rawValue)
         #expect(CGMReading(rawValue: restored) == reading)
 
-        // The Int/NSNumber forms a persistence layer hands back must decode too;
-        // `as? UInt16` on those used to fail and silently drop the reading.
         let intForm: [String: Any] = [
             "glucoseInMgDl": Int(glucoseInMgDl),
             "datetime": date,
@@ -69,8 +59,6 @@ struct StatePersistenceTests {
         #expect(CGMReading(rawValue: negative) == nil)
     }
 
-    // MARK: - ActiveAlarm
-
     @Test func activeAlarmRoundTrips() throws {
         let alarm = ActiveAlarm(code: .LowGlucoseAlarm, datetime: date, glucoseInMgDl: UInt16.max, flag: 255, priority: 100)
 
@@ -79,7 +67,6 @@ struct StatePersistenceTests {
         let restored = try Self.plistRoundTrip(alarm.rawValue)
         #expect(ActiveAlarm(rawValue: restored) == alarm)
 
-        // Int/NSNumber forms must decode; `as? UInt16/UInt8` used to drop these.
         let raw: [String: Any] = [
             "code": Int(Alarm.LowGlucoseAlarm.rawValue),
             "datetime": date,
@@ -119,8 +106,6 @@ struct StatePersistenceTests {
         #expect(ActiveAlarm(rawValue: flagTooLarge) == nil)
     }
 
-    // MARK: - EversenseCGMState upload queues
-
     @Test func stateRoundTripPreservesUploadQueues() throws {
         let reading = CGMReading(glucoseInMgDl: 120, datetime: date, trend: .flat, raw: "r")
         let battery = BatteryReadings(value: Data([0x01, 0x02]), datetime: date, recordId: 42)
@@ -141,26 +126,21 @@ struct StatePersistenceTests {
 
     @Test func uploadQueueKeepsValidEntriesWhenOneRecordIsMalformed() {
         let valid = CGMReading(glucoseInMgDl: 120, datetime: date, trend: nil, raw: "r").rawValue
-        let malformed: [String: Any] = ["datetime": date]  // missing required fields
+        let malformed: [String: Any] = ["datetime": date]
 
         let state = EversenseCGMState(rawValue: ["readingsToUpload": [valid, malformed]])
 
-        // A malformed record must not take the rest of the queue down with it.
         #expect(state.readingsToUpload.count == 1)
         #expect(state.readingsToUpload.first?.glucoseInMgDl == 120)
     }
 
     @Test func uploadQueuePreservesReadingsHandedBackAsInt() {
-        // Persisted readings can come back with plain Int glucose values; the
-        // queue must keep them instead of silently dropping them.
         let raw: [String: Any] = ["glucoseInMgDl": Int(120), "datetime": date, "raw": "r"]
         let state = EversenseCGMState(rawValue: ["readingsToUpload": [raw]])
 
         #expect(state.readingsToUpload.count == 1)
         #expect(state.readingsToUpload.first?.glucoseInMgDl == 120)
     }
-
-    // MARK: - isFallingRateEnabled key
 
     @Test func fallingRateEnabledDecodesFromCorrectKey() {
         #expect(EversenseCGMState(rawValue: ["isFallingRateEnabled": true]).isFallingRateEnabled)
@@ -171,9 +151,7 @@ struct StatePersistenceTests {
     }
 
     @Test func fallingRateEnabledPrefersCorrectKeyAndDefaultsFalse() {
-        // The correct key wins over the legacy key even when it is false.
         #expect(!EversenseCGMState(rawValue: ["isFallingRateEnabled": false, "isRateEnabled": true]).isFallingRateEnabled)
-        // Absent everywhere -> false.
         #expect(!EversenseCGMState(rawValue: [:]).isFallingRateEnabled)
     }
 
@@ -182,8 +160,6 @@ struct StatePersistenceTests {
 
         #expect(state.rawValue["isFallingRateEnabled"] as? Bool == true)
     }
-
-    // MARK: - Helpers
 
     private static func plistRoundTrip(_ rawValue: [String: Any]) throws -> [String: Any] {
         let data = try PropertyListSerialization.data(fromPropertyList: rawValue, format: .binary, options: 0)

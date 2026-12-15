@@ -7,12 +7,9 @@ struct FeatureFlagTests {
         let withKey = try makeFakeBundle(allowCalibrations: true)
         let withoutKey = try makeFakeBundle(allowCalibrations: nil)
 
-        // Found in the bundle that carries the key.
         #expect(FeatureFlags.resolveAllowCalibrations(in: [withKey]))
         #expect(!FeatureFlags.resolveAllowCalibrations(in: [withoutKey]))
 
-        // Falls through to a later bundle (e.g. the framework) when an earlier
-        // one (e.g. the host app) does not set the flag.
         #expect(FeatureFlags.resolveAllowCalibrations(in: [withoutKey, withKey]))
         #expect(!FeatureFlags.resolveAllowCalibrations(in: []))
     }
