@@ -148,8 +148,7 @@ extension EversenseE3 {
 
                 calibrationMode = isOneCalPhase.value ? .DailySingle : .DailyDual
             } catch {
-                // Keep the .Default fallback, but make the failure visible
-                // instead of silently collapsing it.
+                // Keep the .Default fallback, but make the failure visible instead of silently collapsing it.
                 logger.warning("[E3] Failed to read calibration phase, falling back to .Default - error: \(error.localizedDescription)")
                 calibrationMode = .Default
             }
@@ -305,8 +304,7 @@ extension EversenseE3 {
         }
     }
 
-    /// Writes the transmitter settings. Throws when a write or its response
-    /// fails, so callers can tell a failed write from a successful one.
+    /// Writes the transmitter settings. Throws when a write or its response fails, so callers can tell a failed write from a successful one.
     static func writeTransmitterSettings(
         peripheralManager: PeripheralManager,
         data: TransmitterSettings
@@ -355,12 +353,10 @@ extension EversenseE3 {
         logger.info("[E3] Transmitter settings have been written - timestamp: \(Date.now)")
     }
 
-    /// Parses and logs a transmitter error response, returning the typed error
-    /// so `PeripheralManager` can fail the pending write with it.
+    /// Parses and logs a transmitter error response, returning the typed error so `PeripheralManager` can fail the pending write with it.
     static func handleError(data: Data) -> TransmitterError {
         let error = TransmitterError.parseErrorResponse(data: data)
-        // Redaction strategy: the payload is never logged, only the parsed
-        // error, code or length.
+        // Redaction strategy: the payload is never logged, only the parsed error, code or length.
         logger.warning("[E3] Received error from transmitter - \(error.localizedDescription)")
         return error
     }

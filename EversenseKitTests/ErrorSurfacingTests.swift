@@ -3,15 +3,9 @@ import Foundation
 import LoopKit
 import Testing
 
-/// Covers the error-surfacing contract from issue #86: transmitter NACKs and
-/// invalid responses produce typed errors, follower decoding is lenient per
-/// record, and credential keychain writes never destroy the previous item.
+/// Covers the error-surfacing contract: transmitter NACKs and invalid responses produce typed errors, follower decoding is lenient per record, and credential keychain writes never destroy the previous item.
 struct ErrorSurfacingTests {
-    // MARK: - TransmitterError
-
     @Test func parseErrorResponseParsesKnownCode() {
-        // The id byte plus a little-endian UInt16 code; E3 (128) and 365 (255)
-        // error responses share this shape.
         let data = Data([128, 0x00, 0x04, 0x00]) // code 4 = invalidCRC
         #expect(TransmitterError.parseErrorResponse(data: data) == .commandError(.invalidCRC, payloadLength: 4))
     }
@@ -33,11 +27,8 @@ struct ErrorSurfacingTests {
         let data365 = Data([255, 0x00, 0x04, 0x00])
         #expect(Eversense365.handleError(data: data365) == .commandError(.invalidCRC, payloadLength: 4))
 
-        // A truncated payload still yields a typed error, never a silent success.
         #expect(EversenseE3.handleError(data: Data([128])) == .malformedErrorPayload(length: 1))
     }
-
-    // MARK: - Lenient follower decoding
 
     private struct Record: Codable, Equatable {
         let id: Int
@@ -96,8 +87,6 @@ struct ErrorSurfacingTests {
         #expect(skipped == 0)
     }
 
-    // MARK: - Auth token expiration
-
     @Test func tokenExpirationRejectsNonPositiveExpiresIn() throws {
         func response(expiresIn: Int) throws -> AuthResponse {
             let json = #"{"access_token":"t","expires_in":\#(expiresIn),"token_type":"Bearer","expires":"x","lastLogin":"y"}"#
@@ -112,10 +101,7 @@ struct ErrorSurfacingTests {
     }
 }
 
-/// Keychain credential write safety. The real simulator keychain is not
-/// available to the test runner in this environment (every SecItem call
-/// returns -34018, verified with a raw probe), so the ordering contract is
-/// verified through the injectable read/write/restore seams instead.
+/// Keychain credential write safety. The simulator keychain is unavailable to the test runner (every SecItem call returns -34018), so the ordering contract is verified through the injectable read/write/restore seams.
 struct KeychainCredentialsTests {
     private let keychain = KeychainManager()
 
@@ -155,7 +141,6 @@ struct KeychainCredentialsTests {
         }
 
         #expect(written == [Data("new".utf8)])
-        // The previous item is restored instead of being destroyed.
         #expect(restored == [Data("old".utf8)])
     }
 

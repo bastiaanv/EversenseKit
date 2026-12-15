@@ -1,11 +1,8 @@
-/// Lenient JSON decoding for server lists: one malformed record must not wipe
-/// the whole list. Malformed records are skipped and counted; their contents
-/// are never logged (records can carry follower emails/names).
+/// Lenient JSON decoding for server lists: one malformed record must not wipe the whole list; malformed records are skipped and counted, and their contents are never logged (records can carry follower emails/names).
 enum LenientDecoding {
     private static let logger = EversenseLogger(category: "LenientDecoding")
 
-    /// Decodes a bare JSON array element-by-element. Throws only when the top
-    /// level is not a JSON array.
+    /// Decodes a bare JSON array element-by-element. Throws only when the top level is not a JSON array.
     static func decodeArray<T: Decodable>(_ type: T.Type, from data: Data) throws -> (items: [T], skipped: Int) {
         guard let objects = try JSONSerialization.jsonObject(with: data) as? [Any] else {
             throw DecodingError.dataCorrupted(
@@ -20,10 +17,7 @@ enum LenientDecoding {
         return (items, skipped)
     }
 
-    /// Lenient counterpart of `ECMSResponse<[T]>`: validates the envelope
-    /// (success flag and error summaries) then decodes the `data` array
-    /// element-by-element. Throws when the envelope reports failure or the
-    /// payload is not an array.
+    /// Lenient counterpart of `ECMSResponse<[T]>`: validates the envelope (success flag and error summaries) then decodes the `data` array element-by-element. Throws when the envelope reports failure or the payload is not an array.
     static func decodeECMSArray<T: Decodable>(_ type: T.Type, from data: Data) throws -> (items: [T], skipped: Int) {
         let envelope = try JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data)
         guard envelope.success != false else {
