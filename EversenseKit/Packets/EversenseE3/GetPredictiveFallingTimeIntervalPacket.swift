@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetPredictiveFallingTimeIntervalResponse {
-            GetPredictiveFallingTimeIntervalResponse(
+            guard data.count >= start + 1 else {
+                logger.error("Predictive falling time interval response too short - count: \(data.count)")
+                return GetPredictiveFallingTimeIntervalResponse(value: .minutes(0))
+            }
+
+            return GetPredictiveFallingTimeIntervalResponse(
                 value: .minutes(Double(data[start]))
             )
         }

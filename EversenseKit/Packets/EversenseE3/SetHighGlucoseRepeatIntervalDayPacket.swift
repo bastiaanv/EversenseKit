@@ -16,9 +16,11 @@ extension EversenseE3 {
         }
 
         func getRequestData() -> Data {
-            CommandOperations.writeSingleByteSerialFlashRegister(
+            // UInt8(interval.minutes) traps outside 0...255 or on NaN; clamp instead.
+            let minutes = interval.minutes
+            return CommandOperations.writeSingleByteSerialFlashRegister(
                 memoryAddress: FlashMemory.highGlucoseAlarmRepeatIntervalDay,
-                data: Data([UInt8(interval.minutes)])
+                data: Data([UInt8(minutes.isFinite ? min(max(minutes, 0), 255) : 0)])
             )
         }
 

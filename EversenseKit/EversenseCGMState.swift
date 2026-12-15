@@ -40,6 +40,8 @@ public struct GlucoseDisplay: GlucoseDisplayable {
 public struct EversenseCGMState: RawRepresentable, Equatable {
     public typealias RawValue = CGMManager.RawStateValue
 
+    private static let logger = EversenseLogger(category: "EversenseCGMState")
+
     public init(rawValue: RawValue) {
         bleNameString = rawValue["bleNameString"] as? String
         peripheralIdentifier = (rawValue["peripheralIdentifier"] as? String).flatMap(UUID.init)
@@ -83,7 +85,10 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         repeatLowTimeout = rawValue["repeatLowTimeout"] as? TimeInterval ?? .minutes(15)
         repeatHighTimeout = rawValue["repeatHighTimeout"] as? TimeInterval ?? .minutes(15)
         bleDisconnectTimeout = rawValue["bleDisconnectTimeout"] as? TimeInterval ?? .minutes(5)
-        isFallingRateEnabled = rawValue["isRateEnabled"] as? Bool ?? false
+        // "isRateEnabled" is the legacy key; keep reading it so persisted state survives.
+        isFallingRateEnabled = rawValue["isFallingRateEnabled"] as? Bool
+            ?? rawValue["isRateEnabled"] as? Bool
+            ?? false
         isRisingRateEnabled = rawValue["isRisingRateEnabled"] as? Bool ?? false
         rateFallingThreshold = rawValue["rateFallingThreshold"] as? Double ?? 0
         rateRisingThreshold = rawValue["rateRisingThreshold"] as? Double ?? 0
@@ -155,25 +160,25 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         }
 
         if let readingsToUploadRaw = rawValue["readingsToUpload"] as? [CGMReading.RawValue] {
-            readingsToUpload = readingsToUploadRaw.compactMap { CGMReading(rawValue: $0) }
+            readingsToUpload = Self.decodeUploadQueue(readingsToUploadRaw, named: "readingsToUpload")
         } else {
             readingsToUpload = []
         }
 
         if let essentailLogsToUploadRaw = rawValue["essentailLogsToUpload"] as? [CGMReading.RawValue] {
-            essentailLogsToUpload = essentailLogsToUploadRaw.compactMap { CGMReading(rawValue: $0) }
+            essentailLogsToUpload = Self.decodeUploadQueue(essentailLogsToUploadRaw, named: "essentailLogsToUpload")
         } else {
             essentailLogsToUpload = []
         }
 
         if let batteryReadingsToUploadRaw = rawValue["batteryReadingsToUpload"] as? [BatteryReadings.RawValue] {
-            batteryReadingsToUpload = batteryReadingsToUploadRaw.compactMap { BatteryReadings(rawValue: $0) }
+            batteryReadingsToUpload = Self.decodeUploadQueue(batteryReadingsToUploadRaw, named: "batteryReadingsToUpload")
         } else {
             batteryReadingsToUpload = []
         }
 
         if let rawGlucoseReadingsToUploadRaw = rawValue["rawGlucoseReadingsToUpload"] as? [RawGlucoseReading.RawValue] {
-            rawGlucoseReadingsToUpload = rawGlucoseReadingsToUploadRaw.compactMap { RawGlucoseReading(rawValue: $0) }
+            rawGlucoseReadingsToUpload = Self.decodeUploadQueue(rawGlucoseReadingsToUploadRaw, named: "rawGlucoseReadingsToUpload")
         } else {
             rawGlucoseReadingsToUpload = []
         }
@@ -236,6 +241,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         value["recentGlucoseTrend"] = recentGlucoseTrend.rawValue
         value["security"] = security.rawValue
         value["apiZone"] = apiZone.rawValue
+        // Credential keys: only written while the migration window still holds plaintext; a successful migration clears them.
         value["username"] = username
         value["password"] = password
         value["accessToken"] = accessToken
@@ -252,6 +258,27 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         value["rawGlucoseReadingsToUpload"] = rawGlucoseReadingsToUpload.map(\.rawValue)
 
         return value
+    }
+
+    /// Decodes upload-queue records, logging any entry that fails to decode
+    /// instead of dropping it silently.
+    private static func decodeUploadQueue<Element: RawRepresentable>(
+        _ rawElements: [Element.RawValue],
+        named queueName: String
+    ) -> [Element] where Element.RawValue == [String: Any] {
+        var decoded: [Element] = []
+        decoded.reserveCapacity(rawElements.count)
+
+        for (index, rawElement) in rawElements.enumerated() {
+            guard let element = Element(rawValue: rawElement) else {
+                Self.logger.warning("Skipping undecodable \(queueName) entry at index \(index)")
+                continue
+            }
+
+            decoded.append(element)
+        }
+
+        return decoded
     }
 
     public var connectionStatus: ConnectionStatus = .idle
@@ -328,8 +355,10 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
     // Eversense 365
     public var security: SecurityType = .none
     public var apiZone: EversenseApiZone
-    public var username: String? // UNUSED
-    public var password: String? // UNUSED
+
+    // Credentials: the keychain is the store of record. These properties only carry values during the migration window (plaintext persisted by older versions, or a migration whose keychain write failed and must stay retryable); a successful migration clears them.
+    public var username: String?
+    public var password: String?
     public var accessToken: String?
     public var accessTokenExpiration: Date?
 
@@ -355,8 +384,8 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
             "",
             "— Connection —",
             "connectionStatus: \(connectionStatus)",
-            "bleNameString: \(bleNameString ?? "nil")",
-            "peripheralIdentifier: \(peripheralIdentifier?.uuidString ?? "nil")",
+            "bleNameString: \(Self.redactedIdentifier(bleNameString))",
+            "peripheralIdentifier: \(Self.redactedIdentifier(peripheralIdentifier?.uuidString))",
             "isOnboarded: \(isOnboarded)",
             "isSyncing: \(isSyncing)",
             "lastSynced: \(lastSynced?.description ?? "nil")",
@@ -407,12 +436,71 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
             "rateRisingThreshold: \(rateRisingThreshold)",
             "",
             "— Glucose —",
-            "recentGlucoseInMgDl: \(recentGlucoseInMgDl.map(String.init) ?? "nil")",
+            "recentGlucoseInMgDl: \(Self.redactedGlucose(recentGlucoseInMgDl))",
             "recentGlucoseDateTime: \(recentGlucoseDateTime?.description ?? "nil")",
             "recentGlucoseTrend: \(recentGlucoseTrend)",
             "",
             "— Active Alarms —",
-            "activeAlarms: \(activeAlarms)"
+            // Codes only: the default struct description would include each
+            // alarm's glucose value.
+            "activeAlarms: \(activeAlarms.map { String($0.code.rawValue) }.joined(separator: ", "))"
         ].joined(separator: "\n")
+    }
+
+    /// Identifiers are redacted to their last four characters: enough to
+    /// correlate a report with device-side logs without exposing the full
+    /// identifier.
+    private static func redactedIdentifier(_ value: String?) -> String {
+        guard let value, !value.isEmpty else {
+            return "nil"
+        }
+
+        return String(value.suffix(4))
+    }
+
+    /// Glucose readings are health data: they are bucketed instead of logged
+    /// verbatim. Buckets follow the device's default low/high alarm thresholds.
+    private static func redactedGlucose(_ value: UInt16?) -> String {
+        guard let value else {
+            return "nil"
+        }
+
+        switch value {
+        case ..<40:
+            return "low (<40)"
+        case 40 ..< 200:
+            return "normal (40..<200)"
+        default:
+            return "high (>=200)"
+        }
+    }
+}
+
+extension EversenseCGMState {
+    /// Plaintext credentials still held in state — only during the keychain migration window (plaintext persisted by older versions, or a migration whose keychain write failed). `nil` in steady state.
+    var plaintextCredentials: Credentials? {
+        let credentials = Credentials(
+            username: username,
+            password: password,
+            accessToken: accessToken,
+            accessTokenExpiration: accessTokenExpiration,
+            publicKeyV2: publicKeyV2,
+            privateKeyV2: privateKeyV2,
+            clientIdV2: clientIdV2,
+            certificateV2: certificateV2
+        )
+        return credentials.hasSecrets ? credentials : nil
+    }
+
+    /// Clears the plaintext credentials after a successful keychain migration.
+    mutating func clearPlaintextCredentials() {
+        username = nil
+        password = nil
+        accessToken = nil
+        accessTokenExpiration = nil
+        publicKeyV2 = nil
+        privateKeyV2 = nil
+        clientIdV2 = nil
+        certificateV2 = nil
     }
 }

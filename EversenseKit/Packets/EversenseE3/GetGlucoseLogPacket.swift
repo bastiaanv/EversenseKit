@@ -39,6 +39,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> EversenseE3.GetGlucoseLogResponse {
+            // Index (3 bytes), datetime and glucose must all be present.
+            guard data.count >= start + 9 else {
+                logger.error("Glucose log response too short - count: \(data.count)")
+                return GetGlucoseLogResponse(index: 0, datetime: .distantPast, glucoseInMgDl: 0xFFFF)
+            }
+
             let index = UInt32(data[start]) | UInt32(data[start + 1]) << 8 | UInt32(data[start + 2]) << 16
             let datetime = Date.fromComponents(
                 date: BinaryOperations.toDateComponents(data: data, start: start + 3),

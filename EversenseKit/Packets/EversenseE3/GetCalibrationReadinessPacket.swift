@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetCalibrationReadinessResponse {
-            GetCalibrationReadinessResponse(
+            guard data.count >= start + 1 else {
+                logger.error("Calibration readiness response too short - count: \(data.count)")
+                return GetCalibrationReadinessResponse(calibrationReadiness: .Unknown)
+            }
+
+            return GetCalibrationReadinessResponse(
                 calibrationReadiness: CalibrationReadiness(rawValue: data[start]) ?? .Unknown
             )
         }
