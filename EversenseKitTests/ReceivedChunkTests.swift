@@ -3,7 +3,6 @@ import Foundation
 import Testing
 
 struct ReceivedChunkTests {
-    // Mid-message state as the framing code would have built it from prior chunks.
     private func midMessageState(_ payload: Data) -> PacketFraming.State {
         var state = PacketFraming.State()
         state.payload = payload
@@ -70,9 +69,7 @@ struct ReceivedChunkTests {
         #expect(state.payload == Data([0x0B, 0x12]))
     }
 
-    // A first chunk carrying only its 3-byte header leaves the payload buffer empty;
-    // the continuation chunk must still use the 2-byte header instead of dropping
-    // its payload byte (or failing the header-length check and clearing state).
+    // A header-only first chunk leaves the payload empty; the continuation must still use the 2-byte header.
     @Test func continuationAfterHeaderOnlyFirstChunk() {
         var state = PacketFraming.State()
         #expect(!PacketFraming.appendReceivedChunk(Data([0, 0, 0]), to: &state, isE3: false))
@@ -87,14 +84,11 @@ struct ReceivedChunkTests {
         #expect(!PacketFraming.appendReceivedChunk(Data([0, 0, 0]), to: &state, isE3: false))
         #expect(state.payload.isEmpty)
 
-        // Final chunk carries only its 2-byte header; the message stays incomplete
-        // (no payload) but the framing state survives instead of resetting.
+        // The final chunk is header-only; the message stays incomplete but the framing state survives.
         #expect(!PacketFraming.appendReceivedChunk(Data([1, 1]), to: &state, isE3: false))
         #expect(state.isMidMessage)
     }
 
-    // A chunk starting with index 0 begins a new notification; any partial payload
-    // from an abandoned message must not leak into it.
     @Test func newMessageDiscardsAbandonedPartialPayload() {
         var state = midMessageState(Data([0xFF]))
         #expect(PacketFraming.appendReceivedChunk(Data([0, 0, 0, 0x0B, 0x12]), to: &state, isE3: false))

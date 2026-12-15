@@ -63,8 +63,7 @@ extension Eversense365 {
             // Offset trendDirection = offset Glucose + trend value
             let trendDirection = offsetGlucose + 2 + 4
 
-            // sensorIdLength comes from the device; keep the record offsets inside
-            // the fixed-size chunk.
+            // sensorIdLength comes from the device; keep the record offsets inside the fixed-size chunk.
             guard offsetGlucose + 1 < Int(length), trendDirection < Int(length) else {
                 logger.error("Glucose log record offsets exceed record size - sensorIdLength: \(Eversense365.sensorIdLength)")
                 return GetGlucoseLogValuesResponse(count: 0, glucoseHistory: [])

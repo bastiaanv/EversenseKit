@@ -90,9 +90,7 @@ extension Eversense365 {
             let sensorIdLen = Int(data[Offset.SENSOR_ID_LEN_START])
             let doubleSensorIdLen = sensorIdLen * 2
 
-            // Every offset below shifts with the device-reported sensor ID length.
-            // Require the full shifted layout (and a parseable sensor ID slice)
-            // before reading any of it; offset semantics are unchanged.
+            // Every offset shifts with the device-reported sensor ID length; require the full shifted layout before reading.
             guard sensorIdLen >= 2, data.count >= Offset.OTHER_FIRMWARE_VERSION_END + doubleSensorIdLen else {
                 logger.error(
                     "Sensor information response too short for sensor ID length \(sensorIdLen) - count: \(data.count)"
@@ -136,8 +134,7 @@ extension Eversense365 {
             )
         }
 
-        /// Empty result for a truncated/corrupted response; the caller treats the
-        /// defaults (protocol version 0, sensor ID length 0) as "unknown".
+        /// Empty result for a truncated response; the caller treats the defaults as "unknown".
         private static let failedResponse = GetSensorInformationResponse(
             serialNumber: "",
             transmitterName: "",

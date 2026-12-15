@@ -3,16 +3,10 @@ import CryptoKit
 import Foundation
 import Testing
 
-/// Bounds-check suite for the Eversense365 packet parsers (issue #82).
-///
-/// For every parser: every payload shorter than the smallest well-formed layout
-/// must return the parser's failure response instead of trapping, and the
-/// well-formed payload must parse correctly. Well-formed payloads are synthetic
-/// unless noted; real captured payloads live in `PackageTests`.
+/// Short payloads must return the failure response instead of trapping; well-formed
+/// payloads are synthetic unless noted (real captures live in `PackageTests`).
 struct PacketParserBoundsTests {
     private static let epoch2000 = Date(timeIntervalSince1970: UNIX_2000)
-
-    // MARK: - Auth
 
     private var authWhoAmIPayload: Data {
         Data([0x0B, 0x01]) + Data(repeating: 0x36, count: 32) + Data(repeating: 0x9A, count: 8) + Data([0x00, 0x00])
@@ -50,7 +44,6 @@ struct PacketParserBoundsTests {
             salt: Data(),
             digitalSignature: Data()
         ).parseResponse(data: data)
-        // Failure path: the raw (too short) payload is returned, never a slice.
         #expect(result.sessionPublicKey == data)
     }
 
@@ -65,8 +58,6 @@ struct PacketParserBoundsTests {
         #expect(result.sessionPublicKey == Data(repeating: 0xAB, count: 64))
     }
 
-    // MARK: - Alarms & keep-alive pushes
-
     private var activeAlarmsPayload: Data {
         Data([0x42, 0x22, 0x01, 0x06, 0x07, 0x0B])
     }
@@ -79,8 +70,7 @@ struct PacketParserBoundsTests {
     }
 
     @Test func activeAlarmsStopsAtTruncatedAlarmRecord() {
-        // Count byte claims one alarm but only two of its three bytes are present;
-        // this previously trapped on data[offsetStart + 2].
+        // Count byte claims one alarm but only two of its three bytes are present.
         let result = Eversense365.GetActiveAlarmsPacket(currentGlucose: 180)
             .parseResponse(data: Data([0x42, 0x22, 0x01, 0x06, 0x07]))
         #expect(result.alarms.isEmpty)
@@ -106,7 +96,6 @@ struct PacketParserBoundsTests {
     @Test(arguments: 0 ..< 12) func pushAlarmRejectsTruncatedPayload(length: Int) {
         let data = pushAlarmPayload.prefix(length)
         let result = Eversense365.PushAlarmWithDataPacket(currentGlucose: 180).parseResponse(data: data)
-        // Existing failure path: unknown alarm, which callers drop.
         #expect(result.alarm.code == .unknown)
         #expect(result.alarmRaw == 0)
     }
@@ -133,8 +122,6 @@ struct PacketParserBoundsTests {
         #expect(result.batteryLevel == 0x58)
         #expect(result.mostRecenteGlucoseDatetime == Self.epoch2000.addingTimeInterval(60))
     }
-
-    // MARK: - Log value parsers
 
     private var glucoseLogHeader: Data {
         Data([0x62, 0x3A, 0x00, 0x00, 0x00, 0x00, Eversense365.LogTypes.Glucose.rawValue])
@@ -168,8 +155,7 @@ struct PacketParserBoundsTests {
     }
 
     private var alertsLogPayload: Data {
-        // Header + two 60-byte records (the parser uses a strict `<` loop, so two
-        // records are needed to yield one alert).
+        // Header + two 60-byte records; the parser's strict `<` loop needs two to yield one alert.
         var payload = Data([0x62, 0x3A, 0x00, 0x00, 0x00, 0x00, Eversense365.LogTypes.Alerts.rawValue])
         payload.append(Data(repeating: 0, count: 60))
         payload[7 + 12] = 0x06
@@ -224,8 +210,6 @@ struct PacketParserBoundsTests {
         #expect(result.calibrationHistory.first?.flag == .ACTUALLY_USED_FOR_CALIBRATION)
     }
 
-    // MARK: - Read responses
-
     private var calibrationInfoPayload: Data {
         Data(hexString: "421d03005eb38e50c30000000104000000000000ac4bb32bc30000006d0118009b265db3a42bc3000000")
             ?? Data()
@@ -244,8 +228,7 @@ struct PacketParserBoundsTests {
     }
 
     private var sensorInformationPayload: Data {
-        // 175 bytes is the smallest layout for a sensor ID length of 10
-        // (155 + 2 * 10); the length byte lives at offset 103.
+        // 175 bytes is the smallest layout for sensor ID length 10 (155 + 2 * 10); length byte at offset 103.
         var payload = Data(repeating: 0, count: 175)
         payload[103] = 0x0A
         return payload
@@ -263,8 +246,6 @@ struct PacketParserBoundsTests {
         let result = Eversense365.GetSensorInformationPacket().parseResponse(data: sensorInformationPayload)
         #expect(result.sensorIdLength == 0x0A)
 
-        // A device-reported sensor ID length that the payload cannot cover must
-        // fail instead of indexing out of bounds.
         var oversizedIdLen = Data(repeating: 0, count: 175)
         oversizedIdLen[103] = 0xFF
         let failed = Eversense365.GetSensorInformationPacket().parseResponse(data: oversizedIdLen)
@@ -383,8 +364,6 @@ struct PacketParserBoundsTests {
     }
 
     @Test func signalStrengthClampsGarbageCouplingBitPatterns() {
-        // Infinity, NaN and the largest finite float all previously risked trapping
-        // in the Float -> Int -> UInt16 conversions.
         let inf = Eversense365.GetSignalStrenghtPacket()
             .parseResponse(data: signalStrengthPayload(couplingBits: 0x7F80_0000))
         #expect(inf.rawValue == 0)
@@ -400,8 +379,6 @@ struct PacketParserBoundsTests {
         #expect(maxFloat.rawValue == 65535)
         #expect(maxFloat.signalStrength == .Excellent)
     }
-
-    // MARK: - Set packet conversions (#83 items)
 
     @Test(arguments: [TimeInterval(300), TimeInterval(0), TimeInterval(-1), TimeInterval(70_000), .nan])
     func setBleDisconnectClampsInterval(interval: TimeInterval) {
@@ -469,11 +446,7 @@ struct PacketParserBoundsTests {
         #expect(data.subdata(in: 7 ..< 18) == Data(repeating: 0, count: 11))
     }
 
-    // MARK: - BasePacket checksum
-
     @Test(arguments: [Data(), Data([129]), Data([129, 0xFF])]) func checksumRejectsTinyPackets(data: Data) {
-        // A checksummed packet needs a payload byte beyond the trailing checksum;
-        // two-byte packets must never verify.
         #expect(!EversenseE3.PingPacket().checkPacket(data: data, doChecksum: true))
     }
 
@@ -488,8 +461,6 @@ struct PacketParserBoundsTests {
         #expect(EversenseE3.PingPacket().checkPacket(data: Data([129, 0x01]), doChecksum: false))
         #expect(Eversense365.GetActiveAlarmsPacket(currentGlucose: 0).checkPacket(data: Data([0x42, 0x22]), doChecksum: false))
     }
-
-    // MARK: - CommandOperations short-data guards
 
     @Test func writeFlashRegisterRejectsShortPayloads() {
         #expect(CommandOperations.writeFourByteSerialFlashRegister(memoryAddress: .batteryPercentage, data: Data([1, 2, 3])).isEmpty)
@@ -515,11 +486,8 @@ struct PacketParserBoundsTests {
         #expect(one[0] == 0x2B)
     }
 
-    // MARK: - CryptoUtil slice guard
-
     @Test func decryptPublicKeyRejectsShortDecryptedPayload() throws {
-        // Encrypt 16 bytes with the fleet-key constants so decryption succeeds but
-        // yields fewer bytes than a P256 public key requires.
+        // 16 bytes decrypt successfully but are too short for a P256 public key.
         let key = SymmetricKey(data: Array("XdHC2ni9oKcd1D5f".utf8))
         let iv = Data(Array("9u4CzyxzQ4884yZL".utf8))
         let encrypted = try AES.CBC.encrypt(key: key, data: Data(repeating: 0x41, count: 16), iv: iv)

@@ -19,8 +19,7 @@ extension Eversense365 {
 
         func getRequestData() -> Data {
             var data = Data([PacketIds.WriteCommandId.rawValue, WriteIds.BleDisconnect.rawValue])
-            // UInt16(interval) traps on negative, NaN or out-of-range intervals;
-            // clamp into the representable range instead.
+            // UInt16(interval) traps on negative, NaN or out-of-range values; clamp instead.
             let seconds = interval.isFinite ? min(max(interval, 0), Double(UInt16.max)) : 0
             data.append(BinaryOperations.dataFrom16Bits(value: UInt16(seconds)))
 

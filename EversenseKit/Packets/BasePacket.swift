@@ -265,8 +265,7 @@ extension BasePacket {
             return true
         }
 
-        // The checksum covers everything before the trailing two bytes; a bare
-        // two-byte packet carries no payload and must never pass verification.
+        // The checksum covers everything before the trailing two bytes; a bare two-byte packet must never verify.
         guard data.count >= 3 else {
             logger.error("Response too short for checksum - data: \(data.hexString())")
             return false

@@ -3,15 +3,9 @@ import Foundation
 /// Pure framing / matching helpers that live outside `PeripheralManager` so they
 /// can be unit-tested without a `CBPeripheral`.
 enum PacketFraming {
-    /// Reassembly state for one 365 notification stream.
-    ///
-    /// The first chunk of a 365 notification carries a 3-byte header, continuation
-    /// chunks a 2-byte header. Which header applies cannot be derived from whether
-    /// `payload` is empty: a chunk may carry only its header and no payload bytes,
-    /// so the in-progress flag is tracked explicitly. Byte 0 of a chunk header is
-    /// the chunk index (the completion check compares it against the final index in
-    /// byte 1), so a chunk starting with 0 always begins a new notification and
-    /// abandons any partial payload.
+    /// Reassembly state for one 365 notification stream: the first chunk carries a 3-byte
+    /// header, continuations 2 bytes (not derivable from an empty payload, hence the explicit
+    /// in-progress flag); a chunk starting with index 0 abandons any partial payload.
     struct State {
         var payload = Data()
         var isMidMessage = false
