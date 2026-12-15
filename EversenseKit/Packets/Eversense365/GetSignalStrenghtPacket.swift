@@ -81,9 +81,6 @@ extension Eversense365 {
         private static let failedResponse = GetSignalStrenghtResponse(rawValue: 0, signalStrength: .NoSignal)
 
         enum Offset {
-            static let SENSOR_TYPE_START = 2
-            static let SENSOR_TYPE_END = 3
-
             static let SENSOR_ID_LEN_START = 3
             static let SENSOR_ID_LEN_END = 4
 
@@ -91,17 +88,8 @@ extension Eversense365 {
             static let SENSOR_ID_START = 4
             static let SENSOR_ID_END = 4
 
-            static let TIMESTAMP_START = 4
-            static let TIMESTAMP_END = 12
-
-            static let SIGNAL_STRENGTH_START = 12
-            static let SIGNAL_STRENGTH_END = 14
-
             static let SIGNAL_COUPLING_START = 14
             static let SIGNAL_COUPLING_END = 18
-
-            static let PLACEMENT_START = 18
-            static let PLACEMENT_END = 19
         }
     }
 }

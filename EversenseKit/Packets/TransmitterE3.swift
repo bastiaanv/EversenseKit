@@ -129,17 +129,6 @@ extension EversenseE3 {
         }
     }
 
-    private static func getSensorId(peripheralManager: PeripheralManager) -> Data? {
-        do {
-            logger.debug("Sending GetSensorIdPacket...")
-            let response: GetSensorIdResponse = try peripheralManager.write(GetSensorIdPacket())
-            return response.sensorId
-        } catch {
-            logger.error("[E3] Failed to get sensorId: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
     static func fullSync(
         peripheralManager: PeripheralManager,
         cgmManager: EversenseCGMManager

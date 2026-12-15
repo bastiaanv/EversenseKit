@@ -14,7 +14,7 @@ struct EversenseOnboardingStart: View {
                     CheckmarkListItem(
                         title: Text("Eversense E3", comment: "Eversense E3"),
                         description: Text(
-                            "The eversense E3 is a 90 day or 180 day implant transmitter. The first Eversense implantable device build by Senseonics",
+                            "The eversense E3 is a 90 day or 180 day implant transmitter. The first Eversense implantable device built by Senseonics",
                             comment: "Eversense E3 description"
                         ),
                         isSelected: Binding(

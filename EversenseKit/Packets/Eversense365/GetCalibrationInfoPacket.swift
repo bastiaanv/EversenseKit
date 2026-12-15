@@ -93,27 +93,6 @@ extension Eversense365 {
             static let CALIBRATIONS_PER_DAY = 12
             static let CALIBRATIONS_IN_PHASE = 13
 
-            static let MINUTES_ALLOWED_BEFORE_NEXT_CALIBRATION_DUE_START = 14
-            static let MINUTES_ALLOWED_BEFORE_NEXT_CALIBRATION_DUE_END = 16
-
-            static let MINUTES_ALLOWED_AFTER_NEXT_CALIBRATION_DUE_START = 16
-            static let MINUTES_ALLOWED_AFTER_NEXT_CALIBRATION_DUE_END = 18
-
-            static let COMPLETED_CALIBRATIONS_START = 18
-            static let COMPLETED_CALIBRATIONS_END = 20
-
-            static let START_CURRENT_PHASE_START = 20
-            static let START_CURRENT_PHASE_END = 28
-
-            static let SENSOR_LIFETIME_START = 28
-            static let SENSOR_LIFETIME_END = 30
-
-            static let WARMUP_DURATION_START = 30
-            static let WARMUP_DURATION_END = 32
-
-            static let MINUTES_UNTIL_NEXT_CALIBRATION_START = 32
-            static let MINUTES_UNTIL_NEXT_CALIBRATION_END = 34
-
             static let LAST_CALIBRATION_DATETIME_START = 34
             static let LAST_CALIBRATION_DATETIME_END = 42
         }

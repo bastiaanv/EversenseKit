@@ -534,7 +534,7 @@ extension EversenseCGMManager {
 
             if state.shouldUploadToEversenseDMS {
                 dmsQueue.sync {
-                    self.updateState { $0.essentailLogsToUpload.append(contentsOf: samples) }
+                    self.updateState { $0.essentialLogsToUpload.append(contentsOf: samples) }
                 }
             }
 

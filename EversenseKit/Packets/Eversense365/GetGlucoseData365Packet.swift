@@ -162,7 +162,6 @@ extension Eversense365 {
             static let CURRENT_DATETIME_START = 2
             static let CURRENT_DATETIME_END = 10
 
-            static let SENSOR_TYPE = 10
             static let SENSOR_ID_LENGTH = 11
             static let SENSOR_ID = 11
 
@@ -170,26 +169,8 @@ extension Eversense365 {
             static let GLUCOSE_DATETIME_END = 20
 
             static let GLUCOSE = 20
-            static let SIGNAL_STRENGTH = 22
-            static let GLUCOSE_UNAVAILABLE = 24
 
-            static let MEASUREMENT_START = 26
-            static let MEASUREMENT_END = 162
-
-            static let TREND_VALUE = 162
             static let TREND_DIRECTION = 164
-            static let SENSOR_TEMPERATURE = 165
-            static let MSP = 169
-            static let MEP_SPIKE = 173
-            static let MEP_LOW_REF = 177
-            static let MEP_DRIFT = 181
-            static let MEP_REF_CHANNEL = 185
-            static let MEP_VALUE = 189
-            static let BATTERY_PERCENTAGE = 193
-            static let TRANSMITTER_TEMPERATURE = 194
-            static let ACCELEROMETER_X_AXIS = 198
-            static let ACCELEROMETER_Y_AXIS = 202
-            static let ACCELEROMETER_Z_AXIS = 206
         }
     }
 }

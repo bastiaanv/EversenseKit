@@ -162,44 +162,10 @@ extension Eversense365 {
             static let CURRENT_DATETIME_START = 43
             static let CURRENT_DATETIME_END = 51
 
-            static let TRANSMITTER_MODEL_START = 51
-            static let TRANSMITTER_MODEL_END = 55
-
-            static let CURRENT_FIRMWARE_VERSION_START = 55
-            static let CURRENT_FIRMWARE_VERSION_END = 69
-
             static let COMM_VERSION_START = 69
             static let COMM_VERSION_END = 75
 
-            static let REGISTER_MAP_VERSION_START = 75
-            static let REGISTER_MAP_VERSION_END = 81
-
-            static let LOG_MAP_VERSION_START = 81
-            static let LOG_MAP_VERSION_END = 87
-
-            static let PUSH_MAP_VERSION_START = 87
-            static let PUSH_MAP_VERSION_END = 93
-
-            static let GLUCOSE_ALGORITHM_MAJOR_START = 93
-            static let GLUCOSE_ALGORITHM_MAJOR_END = 94
-
-            static let GLUCOSE_ALGORITHM_MINOR_START = 94
-            static let GLUCOSE_ALGORITHM_MINOR_END = 95
-
             static let MMA_FUNCTIONALITY_START = 95
-            static let MMA_FUNCTIONALITY_END = 96
-
-            static let TRANSMITTER_MODE_START = 96
-            static let TRANSMITTER_MODE_END = 98
-
-            static let TRANSMITTER_LIFE_REMAINING_START = 98
-            static let TRANSMITTER_LIFE_REMAINING_END = 100
-
-            static let SAMPLE_INTERVAL_START = 100
-            static let SAMPLE_INTERVAL_END = 102
-
-            static let SENSOR_TYPE_START = 102
-            static let SENSOR_TYPE_END = 103
 
             static let SENSOR_ID_LEN_START = 103
             static let SENSOR_ID_LEN_END = 104
@@ -211,21 +177,12 @@ extension Eversense365 {
             static let INSERTION_DATE_START = 104
             static let INSERTION_DATE_END = 112
 
-            static let SENSOR_LIFE_REMAINING_START = 112
-            static let SENSOR_LIFE_REMAINING_END = 114
-
             // Double the SENSOR_ID_LEN value from here...
-            static let DETECTED_SENSOR_ID_START = 114
-            static let DETECTED_SENSOR_ID_END = 114
 
             static let BATTERY_PERCENTAGE_START = 114
-            static let BATTERY_PERCENTAGE_END = 115
 
             static let FIRMWARE_VERSION_START = 115
             static let FIRMWARE_VERSION_END = 131
-
-            static let OPERATION_START_DATE_START = 131
-            static let OPERATION_START_DATE_END = 139
 
             static let OTHER_FIRMWARE_VERSION_START = 139
             static let OTHER_FIRMWARE_VERSION_END = 155

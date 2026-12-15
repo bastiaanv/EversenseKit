@@ -165,10 +165,10 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
             readingsToUpload = []
         }
 
-        if let essentailLogsToUploadRaw = rawValue["essentailLogsToUpload"] as? [CGMReading.RawValue] {
-            essentailLogsToUpload = Self.decodeUploadQueue(essentailLogsToUploadRaw, named: "essentailLogsToUpload")
+        if let essentialLogsToUploadRaw = (rawValue["essentialLogsToUpload"] ?? rawValue["essentailLogsToUpload"]) as? [CGMReading.RawValue] {
+            essentialLogsToUpload = Self.decodeUploadQueue(essentialLogsToUploadRaw, named: "essentialLogsToUpload")
         } else {
-            essentailLogsToUpload = []
+            essentialLogsToUpload = []
         }
 
         if let batteryReadingsToUploadRaw = rawValue["batteryReadingsToUpload"] as? [BatteryReadings.RawValue] {
@@ -255,7 +255,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
 
         value["activeAlarms"] = activeAlarms.map(\.rawValue)
         value["readingsToUpload"] = readingsToUpload.map(\.rawValue)
-        value["essentailLogsToUpload"] = essentailLogsToUpload.map(\.rawValue)
+        value["essentialLogsToUpload"] = essentialLogsToUpload.map(\.rawValue)
         value["batteryReadingsToUpload"] = batteryReadingsToUpload.map(\.rawValue)
         value["rawGlucoseReadingsToUpload"] = rawGlucoseReadingsToUpload.map(\.rawValue)
 
@@ -348,7 +348,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
     public var hasReportedAppValues: Bool
     public var activeAlarms: [ActiveAlarm]
     public var readingsToUpload: [CGMReading]
-    public var essentailLogsToUpload: [CGMReading]
+    public var essentialLogsToUpload: [CGMReading]
     public var lastBatteryRecord: UInt32
     public var batteryReadingsToUpload: [BatteryReadings]
     public var lastRawGlucoseRecord: UInt32

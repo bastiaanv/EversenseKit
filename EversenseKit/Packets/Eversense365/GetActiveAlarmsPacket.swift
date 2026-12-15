@@ -79,11 +79,6 @@ extension Eversense365 {
 
         enum Offset {
             static let NoOfAlerts = 2
-
-            // Offset within the chunk
-            static let Code = 0
-            static let Flag = 1
-            static let Priority = 2
         }
     }
 }

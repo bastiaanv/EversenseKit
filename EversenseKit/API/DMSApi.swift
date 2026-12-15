@@ -379,9 +379,9 @@ enum DMSApi {
         )
     }
 
-    static func uploadEssentailLogs(
+    static func uploadEssentialLogs(
         cgmManager: EversenseCGMManager,
-        essentailLogs: [CGMReading]
+        essentialLogs: [CGMReading]
     ) async -> DMSUploadResult {
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
@@ -398,7 +398,7 @@ enum DMSApi {
                 return .success
             }
 
-            let items: [[ECMSCanonicalField]] = essentailLogs.enumerated().map { index, log in
+            let items: [[ECMSCanonicalField]] = essentialLogs.enumerated().map { index, log in
                 [
                     ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
                     ("recordNumber", .int(index + 1)),
@@ -426,8 +426,8 @@ enum DMSApi {
             cgmManager: cgmManager,
             method: "POST",
             url: url,
-            body: essentailLogs.map {
-                UploadEssentailLogRequest(
+            body: essentialLogs.map {
+                UploadEssentialLogRequest(
                     EssentialLog: $0.raw,
                     TransmitterId: transmitterId,
                     Timestamp: dateFormatter.string(from: Date.now),

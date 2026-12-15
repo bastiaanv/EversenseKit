@@ -136,8 +136,8 @@ class AlertHistoryViewModel: ObservableObject {
                         )
 
                         let date = dateFormatter.string(from: item.datetime)
-                        if let index = tempHistory.firstIndex(where: { $0.date == date }) {
-                            tempHistory[index].items.append(historyItem)
+                        if let groupIndex = tempHistory.firstIndex(where: { $0.date == date }) {
+                            tempHistory[groupIndex].items.append(historyItem)
                         } else {
                             tempHistory.append(AlertGroup(
                                 date: date,

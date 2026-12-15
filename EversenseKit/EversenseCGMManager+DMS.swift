@@ -63,14 +63,14 @@ extension EversenseCGMManager {
                 self.logger.warning("Failed to upload current reading: \(String(describing: currentResult))")
             }
 
-            let (hasReportedAppValues, readings, batteryReadings, essentailLogs, rawGlucoseLogs) = self.dmsQueue.sync {
+            let (hasReportedAppValues, readings, batteryReadings, essentialLogs, rawGlucoseLogs) = self.dmsQueue.sync {
                 self
                     .withState {
                         (
                             $0.hasReportedAppValues,
                             $0.readingsToUpload,
                             $0.batteryReadingsToUpload,
-                            $0.essentailLogsToUpload,
+                            $0.essentialLogsToUpload,
                             $0.rawGlucoseReadingsToUpload
                         ) }
             }
@@ -123,16 +123,16 @@ extension EversenseCGMManager {
                 }
             }
 
-            if essentailLogs.count >= uploadBatchSize {
-                self.handleDMSResult(name: "essentail log(s)", count: essentailLogs.count, result: await DMSApi.uploadEssentailLogs(
+            if essentialLogs.count >= uploadBatchSize {
+                self.handleDMSResult(name: "essential log(s)", count: essentialLogs.count, result: await DMSApi.uploadEssentialLogs(
                     cgmManager: self,
-                    essentailLogs: essentailLogs
+                    essentialLogs: essentialLogs
                 )) {
-                    let uploadedMax = essentailLogs.map(\.datetime).max()
+                    let uploadedMax = essentialLogs.map(\.datetime).max()
                     self.dmsQueue.sync {
                         self.updateState { state in
                             if let uploadedMax {
-                                state.essentailLogsToUpload.removeAll { $0.datetime <= uploadedMax }
+                                state.essentialLogsToUpload.removeAll { $0.datetime <= uploadedMax }
                             }
                         }
                     }

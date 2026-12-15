@@ -1,4 +1,4 @@
-struct UploadEssentailLogRequest: Codable {
+struct UploadEssentialLogRequest: Codable {
     let EssentialLog: String
     let TransmitterId: String
     let Timestamp: String

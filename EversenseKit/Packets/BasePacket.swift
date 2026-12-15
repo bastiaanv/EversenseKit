@@ -220,10 +220,10 @@ protocol BasePacket<T> {
     func parseResponse(data: Data) -> T
 }
 
+private let basePacketLogger = EversenseLogger(category: "BasePacket")
+
 extension BasePacket {
-    private var logger: EversenseLogger {
-        EversenseLogger(category: "BasePacket")
-    }
+    private var logger: EversenseLogger { basePacketLogger }
 
     var start: Int {
         if responseId != nil {
