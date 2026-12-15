@@ -1,6 +1,10 @@
 import Foundation
 
 extension EversenseCGMManager {
+    /// Lock order: `dmsQueue` → `stateLock`. Everything that touches
+    /// `readingsToUpload` & friends goes through `dmsQueue.sync`, and the state
+    /// lock may be taken inside those blocks; never take `dmsQueue` while
+    /// holding the state lock.
     func enqueueForDMS(_ samples: [CGMReading]) {
         dmsQueue.sync {
             var queuedCount = 0

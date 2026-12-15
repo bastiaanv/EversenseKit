@@ -18,10 +18,12 @@ extension Eversense365 {
         }
 
         func getRequestData() -> Data {
-            Data([
+            // UInt8(interval.minutes) traps outside 0...255 or on NaN; clamp instead.
+            let minutes = interval.minutes
+            return Data([
                 PacketIds.WriteCommandId.rawValue,
                 WriteIds.LowGlucoseAlarmRepeat.rawValue,
-                UInt8(interval.minutes)
+                UInt8(minutes.isFinite ? min(max(minutes, 0), 255) : 0)
             ])
         }
 

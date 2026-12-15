@@ -27,46 +27,72 @@ enum DMSApi {
     }()
 
     static func uploadAppValues(cgmManager: EversenseCGMManager) async -> DMSUploadResult {
+        let hostApp = HostApp.current
+        let body = await UploadAppValuesRequest(
+            Active: true,
+            AppOS: "iOS",
+            AppOSVersion: UIDevice.current.systemVersion,
+            AppName: hostApp.name,
+            AppVersion: hostApp.version,
+            AppReserveField1: Self.generateLocaleTimezone(),
+            DeviceType: Self.getDeviceType(),
+            AutoSync: 0
+        )
+
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard let url = URL(string: "\(ecmsUrl)api/v1/App/Upsert") else {
+                logger.error("Could not create URL...")
+                return .other("Could not create URL")
+            }
+
+            return await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "PUT",
+                url: url,
+                body: UploadAppDataRequest(AppData: [body]),
+                ecmsEnvelope: true
+            )
+        }
+
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutAppValues") else {
             logger.error("Could not create URL...")
             return .other("Could not create URL")
         }
 
-        let hostApp = HostApp.current
-        return await doUploadRequest(
-            cgmManager: cgmManager,
-            url: url,
-            body: await UploadAppValuesRequest(
-                Active: true,
-                AppOS: "iOS",
-                AppOSVersion: UIDevice.current.systemVersion,
-                AppName: hostApp.name,
-                AppVersion: hostApp.version,
-                AppReserveField1: Self.generateLocaleTimezone(),
-                DeviceType: Self.getDeviceType(),
-                AutoSync: 0
-            )
-        )
+        return await doUploadRequest(cgmManager: cgmManager, method: "POST", url: url, body: body, ecmsEnvelope: false)
     }
 
     static func uploadCurrentValues(cgmManager: EversenseCGMManager, reading: CGMReading) async -> DMSUploadResult {
+        let body = UploadCurrentGlucoseRequest(
+            CurrentGlucose: Int(reading.glucoseInMgDl),
+            CGTime: dateFormatter.string(from: reading.datetime),
+            GlucoseTrend: mapTrend(reading.trend),
+            SignalStrength: Int(cgmManager.state.signalStrength.rawValue),
+            BatteryStrength: cgmManager.state.batteryPercentage,
+            IsTransmitterConnected: true
+        )
+
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard let url = URL(string: "\(ecmsUrl)api/v1/CurrentGlucoseValues/Upsert") else {
+                logger.error("Could not create URL...")
+                return .other("Could not create URL")
+            }
+
+            return await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "PUT",
+                url: url,
+                body: UploadCurrentGlucoseValuesRequest(CurrentGlucoseValuesData: [body]),
+                ecmsEnvelope: true
+            )
+        }
+
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutCurrentValues") else {
             logger.error("Could not create URL...")
             return .other("Could not create URL")
         }
 
-        return await doUploadRequest(
-            cgmManager: cgmManager,
-            url: url,
-            body: UploadCurrentGlucoseRequest(
-                CurrentGlucose: Int(reading.glucoseInMgDl),
-                CGTime: dateFormatter.string(from: reading.datetime),
-                GlucoseTrend: mapTrend(reading.trend),
-                SignalStrength: Int(cgmManager.state.signalStrength.rawValue),
-                BatteryStrength: cgmManager.state.batteryPercentage,
-                IsTransmitterConnected: true
-            )
-        )
+        return await doUploadRequest(cgmManager: cgmManager, method: "POST", url: url, body: body, ecmsEnvelope: false)
     }
 
     static func uploadDeviceEvents(
@@ -75,18 +101,30 @@ enum DMSApi {
         calibrations: [CalibrationEvent],
         alerts: [ActiveAlarm]
     ) async -> DMSUploadResult {
-        guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutDeviceEvents") else {
-            logger.error("Could not create URL...")
-            return .other("Could not create URL")
-        }
-
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
             return .other("transmitterId is nil")
         }
 
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            return await uploadDeviceEventsViaECMS(
+                cgmManager: cgmManager,
+                ecmsUrl: ecmsUrl,
+                transmitterId: transmitterId,
+                readings: readings,
+                calibrations: calibrations,
+                alerts: alerts
+            )
+        }
+
+        guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)PutDeviceEvents") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
         return await doUploadRequest(
             cgmManager: cgmManager,
+            method: "POST",
             url: url,
             body: UploadDeviceEventRequest(
                 deviceType: "SMSIMeter",
@@ -98,19 +136,152 @@ enum DMSApi {
                 patientBytes: buildEmptyPatientBytes(),
                 alertBytes: buildAlertBytes(alerts: alerts, sensorId: cgmManager.state.sensorId),
                 algorithmVersion: cgmManager.state.is365 ? "10" : "1"
-            )
+            ),
+            ecmsEnvelope: false
         )
+    }
+
+    private static func uploadDeviceEventsViaECMS(
+        cgmManager: EversenseCGMManager,
+        ecmsUrl: String,
+        transmitterId: String,
+        readings: [CGMReading],
+        calibrations: [CalibrationEvent],
+        alerts: [ActiveAlarm]
+    ) async -> DMSUploadResult {
+        guard
+            let glucoseDataURL = URL(string: "\(ecmsUrl)api/v1/GlucoseData/Post"),
+            let calibrationDataURL = URL(string: "\(ecmsUrl)api/v1/CalibrationData/Post"),
+            let alertURL = URL(string: "\(ecmsUrl)api/v1/Alert/Post"),
+            let transmitterInfoURL = URL(string: "\(ecmsUrl)api/v1/TransmitterInfo/Upsert"),
+            let sensorInfoURL = URL(string: "\(ecmsUrl)api/v1/SensorInfo/Upsert")
+        else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
+        guard let version = cgmManager.state.version else {
+            logger.error("version is nil")
+            return .other("version is nil")
+        }
+
+        let sensorId = cgmManager.state.sensorId.base64EncodedString()
+
+        if !transmitterId.isEmpty, !readings.isEmpty {
+            let items: [[ECMSCanonicalField]] = readings.enumerated().map { index, reading in
+                [
+                    ("recordNumber", .int(index + 1)),
+                    ("eventDate", .string(dateFormatter.string(from: reading.datetime))),
+                    ("value", .int(Int(reading.glucoseInMgDl)))
+                ]
+            }
+
+            let result = await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "POST",
+                url: glucoseDataURL,
+                body: ecmsEventBody(arrayKey: "glucoseData", items: items, transmitterId: transmitterId),
+                ecmsEnvelope: true
+            )
+            if !result.isSuccess {
+                return result
+            }
+        }
+
+        if !transmitterId.isEmpty, !calibrations.isEmpty {
+            let items: [[ECMSCanonicalField]] = calibrations.enumerated().map { index, calibration in
+                [
+                    ("recordNumber", .int(index + 1)),
+                    ("eventDate", .string(dateFormatter.string(from: calibration.datetime))),
+                    ("value", .int(Int(calibration.glucoseInMgDl))),
+                    ("eventTypeId", .int(10)),
+                    ("flags", .int(0)),            // TODO: app uses stored event custom field; iOS has no equivalent — 0 is the non-null default
+                    ("meterIdentifier", .int(0))   // fixed 0 in app
+                ]
+            }
+
+            let result = await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "POST",
+                url: calibrationDataURL,
+                body: ecmsEventBody(arrayKey: "calibrationData", items: items, transmitterId: transmitterId),
+                ecmsEnvelope: true
+            )
+            if !result.isSuccess {
+                return result
+            }
+        }
+
+        if !alerts.isEmpty {
+            let items: [[ECMSCanonicalField]] = alerts.enumerated().map { index, alert in
+                [
+                    ("alertName", .string(alert.code.title)),
+                    ("alertNumber", .string(String(alert.code.dmsCode))),
+                    ("metaData", .null),
+                    ("dateTime", .string(dateFormatter.string(from: alert.datetime))),
+                    ("currentPhase", .null),
+                    ("rawTypeId", .null),
+                    ("rawData", .null)
+                ]
+            }
+
+            let result = await doUploadRequest(
+                cgmManager: cgmManager,
+                method: "POST",
+                url: alertURL,
+                body: ecmsBody(arrayKey: "alertData", items: items, transmitterId: transmitterId),
+                ecmsEnvelope: true
+            )
+            if !result.isSuccess {
+                return result
+            }
+        }
+
+        let transmitterInfoResult = await doUploadRequest(
+            cgmManager: cgmManager,
+            method: "PUT",
+            url: transmitterInfoURL,
+            body: UploadTransmitterInfoRequest(
+                TransmitterInfoData: [
+                    UploadTransmitterInfoRequest.TransmitterInfoEntry(
+                        deviceType: "SMSIMeter",
+                        deviceName: "Senseonics Transmitter",
+                        deviceID: transmitterId,
+                        FWVersion: version
+                    )
+                ]
+            ),
+            ecmsEnvelope: true
+        )
+        if !transmitterInfoResult.isSuccess {
+            return transmitterInfoResult
+        }
+
+        let sensorInfoResult = await doUploadRequest(
+            cgmManager: cgmManager,
+            method: "PUT",
+            url: sensorInfoURL,
+            body: UploadSensorInfoRequest(
+                SensorInfoData: [
+                    UploadSensorInfoRequest.SensorInfoEntry(
+                        SensorId: sensorId,
+                        AlgorithmVersion: cgmManager.state.is365 ? "10" : "1"
+                    )
+                ]
+            ),
+            ecmsEnvelope: true
+        )
+        if !sensorInfoResult.isSuccess {
+            return sensorInfoResult
+        }
+
+        return .success
     }
 
     static func uploadBatteryLogs(
         cgmManager: EversenseCGMManager,
         batteryLogs: [BatteryReadings]
     ) async -> DMSUploadResult {
-        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostBatteryLogs") else {
-            logger.error("Could not create URL...")
-            return .other("Could not create URL")
-        }
-
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
             return .other("transmitterId is nil")
@@ -121,8 +292,37 @@ enum DMSApi {
             return .other("version is nil")
         }
 
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard !transmitterId.isEmpty else {
+                return .success
+            }
+
+            let items: [[ECMSCanonicalField]] = batteryLogs.enumerated().map { index, log in
+                [
+                    ("recordNumber", .int(index + 1)),
+                    ("fwVersion", .string(version)),
+                    ("txTimestamp", .string(dateFormatter.string(from: log.datetime))),
+                    ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
+                    ("batteryLogs", .string(log.value.base64EncodedString()))
+                ]
+            }
+
+            return await uploadECMSDiagnosticLogs(
+                cgmManager: cgmManager,
+                ecmsUrl: ecmsUrl,
+                endpoint: "PostBatteryLogs",
+                body: ecmsBody(arrayKey: "batteryLogs", items: items, transmitterId: transmitterId)
+            )
+        }
+
+        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostBatteryLogs") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
         return await doUploadRequest(
             cgmManager: cgmManager,
+            method: "POST",
             url: url,
             body: batteryLogs.map {
                 UploadBatteryLogRequest(
@@ -134,7 +334,8 @@ enum DMSApi {
                     SensorId: cgmManager.state.sensorId.base64EncodedString(),
                     FWVersion: version
                 )
-            }
+            },
+            ecmsEnvelope: false
         )
     }
 
@@ -142,11 +343,6 @@ enum DMSApi {
         cgmManager: EversenseCGMManager,
         essentailLogs: [CGMReading]
     ) async -> DMSUploadResult {
-        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostEssentialLogs") else {
-            logger.error("Could not create URL...")
-            return .other("Could not create URL")
-        }
-
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
             return .other("transmitterId is nil")
@@ -157,8 +353,38 @@ enum DMSApi {
             return .other("version is nil")
         }
 
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard !transmitterId.isEmpty else {
+                return .success
+            }
+
+            let items: [[ECMSCanonicalField]] = essentailLogs.enumerated().map { index, log in
+                [
+                    ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
+                    ("recordNumber", .int(index + 1)),
+                    ("glucoseValue", .int(Int(log.glucoseInMgDl))),
+                    ("glucoseDateTime", .string(dateFormatter.string(from: log.datetime))),
+                    ("fwVersion", .string(version)),
+                    ("essentialLog", .string(log.raw))
+                ]
+            }
+
+            return await uploadECMSDiagnosticLogs(
+                cgmManager: cgmManager,
+                ecmsUrl: ecmsUrl,
+                endpoint: "PostEssentialLogs",
+                body: ecmsBody(arrayKey: "essentialLogs", items: items, transmitterId: transmitterId)
+            )
+        }
+
+        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostEssentialLogs") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
         return await doUploadRequest(
             cgmManager: cgmManager,
+            method: "POST",
             url: url,
             body: essentailLogs.map {
                 UploadEssentailLogRequest(
@@ -170,7 +396,8 @@ enum DMSApi {
                     SensorId: "0000000000000000",
                     FWVersion: version
                 )
-            }
+            },
+            ecmsEnvelope: false
         )
     }
 
@@ -178,11 +405,6 @@ enum DMSApi {
         cgmManager: EversenseCGMManager,
         rawGlucoseLogs: [RawGlucoseReading]
     ) async -> DMSUploadResult {
-        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostAlgorithmLogs") else {
-            logger.error("Could not create URL...")
-            return .other("Could not create URL")
-        }
-
         guard let transmitterId = cgmManager.state.transmitterId else {
             logger.error("transmitterId is nil")
             return .other("transmitterId is nil")
@@ -193,8 +415,38 @@ enum DMSApi {
             return .other("version is nil")
         }
 
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard !transmitterId.isEmpty else {
+                return .success
+            }
+
+            let items: [[ECMSCanonicalField]] = rawGlucoseLogs.enumerated().map { index, log in
+                [
+                    ("recordNumber", .int(index + 1)),
+                    ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
+                    ("glucoseValue", .int(0)),
+                    ("glucoseDateTime", .string(dateFormatter.string(from: log.datetime))),
+                    ("fwVersion", .string(version)),
+                    ("algoLogs", .string(log.algoLog))
+                ]
+            }
+
+            return await uploadECMSDiagnosticLogs(
+                cgmManager: cgmManager,
+                ecmsUrl: ecmsUrl,
+                endpoint: "PostAlgorithmLogs",
+                body: ecmsBody(arrayKey: "algorithmLogs", items: items, transmitterId: transmitterId)
+            )
+        }
+
+        guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostAlgorithmLogs") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
         return await doUploadRequest(
             cgmManager: cgmManager,
+            method: "POST",
             url: url,
             body: rawGlucoseLogs.map {
                 UploadAlgorihmLogRequest(
@@ -207,21 +459,94 @@ enum DMSApi {
                     SensorId: cgmManager.state.sensorId.base64EncodedString(),
                     TransmitterId: transmitterId
                 )
-            }
+            },
+            ecmsEnvelope: false
         )
     }
 
-    private static func doUploadRequest(cgmManager: EversenseCGMManager, url: URL, body: any Codable) async -> DMSUploadResult {
+    private static func uploadECMSDiagnosticLogs(
+        cgmManager: EversenseCGMManager,
+        ecmsUrl: String,
+        endpoint: String,
+        body: Data
+    ) async -> DMSUploadResult {
+        guard let url = URL(string: "\(ecmsUrl)api/v1/DiagnosticLog/\(endpoint)") else {
+            logger.error("Could not create URL...")
+            return .other("Could not create URL")
+        }
+
+        return await doUploadRequest(
+            cgmManager: cgmManager,
+            method: "POST",
+            url: url,
+            body: body,
+            ecmsEnvelope: true
+        )
+    }
+
+    // Assembles an ECMS wrapper body; the item serialization is produced once and reused for both the wire body and mD5Hash.
+    private static func ecmsBody(arrayKey: String, items: [[ECMSCanonicalField]], transmitterId: String) -> Data {
+        let itemsJSON = ECMSCanonicalJSON.arrayString(items)
+        let md5Hash = ECMSCanonicalJSON.md5Hex(itemsJSON)
+
+        // TODO: sensorSNo omitted — state.sensorId is binary Data, not a sensor serial.
+        var json = "{\(ECMSCanonicalJSON.quotedString(arrayKey)):\(itemsJSON)"
+        json += ",\"transmitterSNo\":\(ECMSCanonicalJSON.quotedString(transmitterId))"
+        json += ",\"mD5Hash\":\"\(md5Hash)\"}"
+
+        return Data(json.utf8)
+    }
+
+    private static func ecmsEventBody(arrayKey: String, items: [[ECMSCanonicalField]], transmitterId: String) -> Data {
+        let itemsJSON = ECMSCanonicalJSON.arrayString(items)
+        let md5Hash = ECMSCanonicalJSON.md5Hex(itemsJSON)
+
+        var json = "{\(ECMSCanonicalJSON.quotedString(arrayKey)):\(itemsJSON)"
+        json += ",\"unit\":0" // app sends 0; not derived from mg/dL vs mmol/L
+        json += ",\"transmitterSNo\":\(ECMSCanonicalJSON.quotedString(transmitterId))"
+        json += ",\"mD5Hash\":\"\(md5Hash)\"}"
+
+        return Data(json.utf8)
+    }
+
+    private static func doUploadRequest(
+        cgmManager: EversenseCGMManager,
+        method: String,
+        url: URL,
+        body: any Codable,
+        ecmsEnvelope: Bool
+    ) async -> DMSUploadResult {
+        do {
+            return await doUploadRequest(
+                cgmManager: cgmManager,
+                method: method,
+                url: url,
+                body: try JSONEncoder().encode(body),
+                ecmsEnvelope: ecmsEnvelope
+            )
+        } catch {
+            logger.error("Failed to encode \(String(describing: url.pathComponents.last)) request: \(error.localizedDescription)")
+            return .networkError(error.localizedDescription)
+        }
+    }
+
+    private static func doUploadRequest(
+        cgmManager: EversenseCGMManager,
+        method: String,
+        url: URL,
+        body: Data,
+        ecmsEnvelope: Bool
+    ) async -> DMSUploadResult {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
             return .networkError("Not authenticated")
         }
 
         do {
             var request = URLRequest(url: url)
-            request.httpMethod = "POST"
+            request.httpMethod = method
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.httpBody = try JSONEncoder().encode(body)
+            request.httpBody = body
 
             let (data, response) = try await URLSession.shared.data(for: request)
             logger
@@ -229,7 +554,7 @@ enum DMSApi {
                     "Server response \(String(describing: url.pathComponents.last)): \((response as? HTTPURLResponse)?.statusCode ?? -1), data: \(String(data: data, encoding: .utf8) ?? "No data")"
                 )
 
-            return evaluate(data: data, response: response)
+            return evaluate(data: data, response: response, ecmsEnvelope: ecmsEnvelope)
         } catch {
             logger.error("Failed to \(String(describing: url.pathComponents.last)) logs: \(error.localizedDescription)")
             return .networkError(error.localizedDescription)
@@ -238,7 +563,7 @@ enum DMSApi {
 
     /// Classifies a DMS response. Only an HTTP 2xx without an explicit failure flag is accepted;
     /// anything else keeps the caller's pending batch intact so it can be retried.
-    private static func evaluate(data: Data, response: URLResponse) -> DMSUploadResult {
+    private static func evaluate(data: Data, response: URLResponse, ecmsEnvelope: Bool) -> DMSUploadResult {
         guard let http = response as? HTTPURLResponse else {
             return .networkError("Invalid response type")
         }
@@ -246,6 +571,17 @@ enum DMSApi {
         let body = String(data: data, encoding: .utf8) ?? "No data"
         guard (200 ..< 300).contains(http.statusCode) else {
             return .rejected("HTTP \(http.statusCode): \(body)")
+        }
+
+        guard ecmsEnvelope, let envelope = try? JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data) else {
+            return .success
+        }
+
+        guard envelope.success != false else {
+            let reasons = (envelope.errors ?? []).map(\.summary).filter { !$0.isEmpty }
+            let message = reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")
+            logger.error("ECMS rejected request: \(message) (response: \(body))")
+            return .rejected(message)
         }
 
         return .success
@@ -256,6 +592,52 @@ enum DMSApi {
             return []
         }
 
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            return await getNowAppFollowers(token: token, ecmsUrl: ecmsUrl)
+        }
+
+        return await getLegacyFollowers(cgmManager: cgmManager, token: token)
+    }
+
+    private static func getNowAppFollowers(token: String, ecmsUrl: String) async -> [NowFollowerUI] {
+        do {
+            guard
+                let urlActive = URL(string: "\(ecmsUrl)api/v1/NowApp/GetActiveNowUserList"),
+                let urlPending = URL(string: "\(ecmsUrl)api/v1/NowApp/GetPendingNowUserList")
+            else {
+                logger.error("Could not create NowApp URL...")
+                return []
+            }
+
+            let activeData = try await authorizedGET(url: urlActive, token: token)
+            let pendingData = try await authorizedGET(url: urlPending, token: token)
+
+            let active = try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: activeData)
+            let pending = try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: pendingData)
+
+            let followers = (active.data ?? []).map {
+                NowFollowerUI(
+                    FollowerEmail: $0.followerEmail,
+                    ReferenceName: $0.referenceName,
+                    isPending: false
+                )
+            }
+            let pendingFollowers = (pending.data ?? []).map {
+                NowFollowerUI(
+                    FollowerEmail: $0.followerEmail,
+                    ReferenceName: $0.referenceName,
+                    isPending: true
+                )
+            }
+
+            return followers + pendingFollowers
+        } catch {
+            logger.error("Failed to get NowApp followers: \(error.localizedDescription)")
+            return []
+        }
+    }
+
+    private static func getLegacyFollowers(cgmManager: EversenseCGMManager, token: String) async -> [NowFollowerUI] {
         do {
             guard let urlFollowers = URL(string: "\(cgmManager.state.apiZone.careUrl)GetMyFollowerPatientList") else {
                 logger.error("Could not create follower URL...")
@@ -268,31 +650,8 @@ enum DMSApi {
                 return []
             }
 
-            var requestFollower = URLRequest(url: urlFollowers)
-            requestFollower.httpMethod = "GET"
-            requestFollower.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-            let (dataFollower, responseFollower) = try await URLSession.shared.data(for: requestFollower)
-            guard let responseFollower = responseFollower as? HTTPURLResponse, responseFollower.statusCode < 400 else {
-                let message =
-                    "Got invalid response from GetMyFollowerPatientList: \((responseFollower as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: dataFollower, encoding: .utf8) ?? "No data")"
-
-                logger.error(message)
-                return []
-            }
-
-            var requestPending = URLRequest(url: urlPending)
-            requestPending.httpMethod = "GET"
-            requestPending.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-            let (dataPending, responsePending) = try await URLSession.shared.data(for: requestPending)
-            guard let responsePending = responsePending as? HTTPURLResponse, responsePending.statusCode < 400 else {
-                let message =
-                    "Got invalid response from GetMyFollowerPatientList: \((responsePending as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: dataPending, encoding: .utf8) ?? "No data")"
-
-                logger.error(message)
-                return []
-            }
+            let dataFollower = try await authorizedGET(url: urlFollowers, token: token)
+            let dataPending = try await authorizedGET(url: urlPending, token: token)
 
             let followers = (try JSONDecoder().decode([NowFollower].self, from: dataFollower)).map {
                 NowFollowerUI(
@@ -321,6 +680,28 @@ enum DMSApi {
             return
         }
 
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard let url = URL(string: "\(ecmsUrl)api/v1/NowApp/Invite") else {
+                logger.error("Could not create URL...")
+                return
+            }
+
+            await doAuthorizedRequest(
+                method: "PUT",
+                url: url,
+                token: token,
+                body: NowAppInviteRequest(
+                    InviteNowSubscribersUser: .init(
+                        LangCode: "en",
+                        ReferenceName: fullName,
+                        SenderEmail: email
+                    )
+                ),
+                errorContext: "NowApp/Invite"
+            )
+            return
+        }
+
         guard let url =
             URL(
                 string: "\(cgmManager.state.apiZone.careUrl)PutVerificationCode_V2?SenderEmail=\(email)&ReferenceName=\(fullName)&LangCode=en"
@@ -330,27 +711,27 @@ enum DMSApi {
             return
         }
 
-        do {
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let response = response as? HTTPURLResponse, response.statusCode < 400 else {
-                let message =
-                    "Got invalid response from PutVerificationCode_V2: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
-
-                logger.error(message)
-                return
-            }
-
-        } catch {
-            logger.error("Failed to invite follower: \(error.localizedDescription)")
-        }
+        await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "PutVerificationCode_V2")
     }
 
     public static func removeFollower(cgmManager: EversenseCGMManager, email: String) async {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
+            return
+        }
+
+        if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
+            guard let url = URL(string: "\(ecmsUrl)api/v1/NowApp/UpdateStatus") else {
+                logger.error("Could not create URL...")
+                return
+            }
+
+            await doAuthorizedRequest(
+                method: "PUT",
+                url: url,
+                token: token,
+                body: NowAppUpdateStatusRequest(Status: 2, FollowerEmail: email),
+                errorContext: "NowApp/UpdateStatus"
+            )
             return
         }
 
@@ -360,33 +741,128 @@ enum DMSApi {
             return
         }
 
+        await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "UpdateStatus")
+    }
+
+    private static func authorizedGET(url: URL, token: String) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode < 400 else {
+            let message =
+                "Got invalid response from \(url.lastPathComponent): \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
+
+            logger.error(message)
+            throw URLError(.badServerResponse)
+        }
+
+        return data
+    }
+
+    private static func doAuthorizedRequest(method: String, url: URL, token: String, body: (any Encodable)?, errorContext: String) async {
         do {
             var request = URLRequest(url: url)
-            request.httpMethod = "POST"
+            request.httpMethod = method
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+            if let body {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONEncoder().encode(body)
+            }
 
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode < 400 else {
                 let message =
-                    "Got invalid response from UpdateStatus: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
+                    "Got invalid response from \(errorContext): \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
 
                 logger.error(message)
                 return
             }
 
         } catch {
-            logger.error("Failed to update followers: \(error.localizedDescription)")
+            logger.error("Failed to \(errorContext): \(error.localizedDescription)")
         }
     }
 
-    private static func getAccessToken(cgmManager: EversenseCGMManager) async -> String? {
-        let accessToken = cgmManager.state.accessToken
-        let expiration = cgmManager.state.accessTokenExpiration
+    /// Single-flight gate for the DMS token refresh: concurrent callers share one
+    /// login task instead of each firing a refresh (which caused 401 storms).
+    /// Lock order: `tokenRefreshLock` → `stateLock` (the cached-token re-check in
+    /// `beginTokenRefresh` reads state under the lock); never the reverse, and the
+    /// lock is never held across an await.
+    private static let tokenRefreshLock = NSLock()
+    private static var tokenRefreshTask: (id: UUID, task: Task<String?, Never>)?
 
-        if let accessToken, let expiration, expiration.timeIntervalSinceNow > 0 {
-            return accessToken
+    private struct TokenRefreshRegistration {
+        let id: UUID
+        let task: Task<String?, Never>
+    }
+
+    private static func getAccessToken(cgmManager: EversenseCGMManager) async -> String? {
+        if let token = validCachedToken(cgmManager: cgmManager) {
+            return token
         }
 
+        let (cachedToken, registration) = beginTokenRefresh(cgmManager: cgmManager)
+        guard let registration else {
+            return cachedToken
+        }
+
+        let result = await registration.task.value
+        finishTokenRefresh(registration)
+
+        return result
+    }
+
+    /// Registers (or joins) the single-flight refresh task. The lock work stays
+    /// in this synchronous helper so it is never held across an await.
+    private static func beginTokenRefresh(
+        cgmManager: EversenseCGMManager
+    ) -> (cachedToken: String?, registration: TokenRefreshRegistration?) {
+        tokenRefreshLock.lock()
+        defer { tokenRefreshLock.unlock() }
+
+        // Re-check under the lock: another caller may have refreshed meanwhile.
+        if let token = validCachedToken(cgmManager: cgmManager) {
+            return (token, nil)
+        }
+
+        if let existing = tokenRefreshTask {
+            // Join the in-flight refresh instead of starting a second one.
+            return (nil, TokenRefreshRegistration(id: existing.id, task: existing.task))
+        }
+
+        let id = UUID()
+        let task = Task<String?, Never> {
+            await Self.performTokenRefresh(cgmManager: cgmManager)
+        }
+        tokenRefreshTask = (id, task)
+
+        return (nil, TokenRefreshRegistration(id: id, task: task))
+    }
+
+    /// Clears the registry entry when this refresh is still the registered one.
+    private static func finishTokenRefresh(_ registration: TokenRefreshRegistration) {
+        tokenRefreshLock.lock()
+        if tokenRefreshTask?.id == registration.id {
+            tokenRefreshTask = nil
+        }
+        tokenRefreshLock.unlock()
+    }
+
+    private static func validCachedToken(cgmManager: EversenseCGMManager) -> String? {
+        guard let accessToken = cgmManager.state.accessToken,
+              let expiration = cgmManager.state.accessTokenExpiration,
+              expiration.timeIntervalSinceNow > 0
+        else {
+            return nil
+        }
+
+        return accessToken
+    }
+
+    private static func performTokenRefresh(cgmManager: EversenseCGMManager) async -> String? {
         guard let credentials = cgmManager.keychain.getEversenseCredentials() else {
             logger.error("User not logged in...")
             return nil

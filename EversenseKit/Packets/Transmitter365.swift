@@ -3,7 +3,28 @@ import LoopKit
 extension Eversense365 {
     static let fakeAppVersion = "8.0.4"
     static let logger = EversenseLogger(category: "TransmitterState365")
-    static var sensorIdLength = 0x00
+
+    /// Sensor ID length in bytes reported by the transmitter during
+    /// GetSensorInformation. Guarded by `sensorIdLengthLock`: fullSync updates it
+    /// on the CGM operation queue while packet parsing reads it on BLE/Task
+    /// threads. A stored 0 (never set, e.g. before the first full sync) falls back
+    /// to the firmware-documented length on read so offsets are never silently
+    /// computed from zero.
+    private static let sensorIdLengthLock = NSLock()
+    private static var _sensorIdLength = 0x00
+
+    static var sensorIdLength: Int {
+        get {
+            sensorIdLengthLock.lock()
+            defer { sensorIdLengthLock.unlock() }
+            return _sensorIdLength == 0x00 ? 0x0A : _sensorIdLength
+        }
+        set {
+            sensorIdLengthLock.lock()
+            defer { sensorIdLengthLock.unlock() }
+            _sensorIdLength = newValue
+        }
+    }
 
     static func readGlucoseData(
         cgmManager: EversenseCGMManager,
@@ -87,7 +108,7 @@ extension Eversense365 {
 
             sensorIdLength = sensorInformation.sensorIdLength
 
-            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - Date.nowWithTimezone()
+            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - (Date.nowWithTimezone() ?? Date.now)
                 .timeIntervalSince1970
             if abs(timeDifference) >= TimeInterval.seconds(10) {
                 logger.info("Updating transmitter datetime -> current date \(sensorInformation.transmitterDatetime)")

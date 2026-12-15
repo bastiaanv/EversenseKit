@@ -106,7 +106,7 @@ extension EversenseE3 {
 
             let currentDateTime: GetCurrentDateTimeResponse = try peripheralManager
                 .write(GetCurrentDateTimePacket())
-            let timeDifference = currentDateTime.datetime.timeIntervalSince1970 - Date.nowWithTimezone().timeIntervalSince1970
+            let timeDifference = currentDateTime.datetime.timeIntervalSince1970 - (Date.nowWithTimezone() ?? Date.now).timeIntervalSince1970
             if abs(timeDifference) >= TimeInterval.minutes(2) {
                 logger.info("Updating transmitter datetime -> current date \(currentDateTime.datetime)")
                 let _: SetCurrentDateTimeResponse = try peripheralManager

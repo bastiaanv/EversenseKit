@@ -1,32 +1,80 @@
 import CoreBluetooth
 
+/// Owns one connected CBPeripheral: service discovery, the 365 handshake and
+/// request/response writes.
+///
+/// Queue discipline:
+/// - CoreBluetooth delegate callbacks arrive on the central's queue
+///   (`BluetoothManager.managerQueue`); `write` callers run on their own thread
+///   and are serialized by `writeSerialQueue`.
+/// - `packet`, `writeQueue`, `writeResponse`, `requestCharacteristic`,
+///   `isCleaningUp`, `needsHandshake`, `securityHandshakeCompleted` and
+///   `isHandshaking` are only touched while holding `writeLock` (a recursive
+///   lock). `connectCompletion` is guarded separately by `completionLock`.
+/// - `writeLock` is never held while waiting on a response or calling into
+///   `EversenseCGMManager`; snapshots are taken under the lock and used after.
 class PeripheralManager: NSObject {
     private let logger = EversenseLogger(category: "PeripheralManager")
-    private let peripheral: CBPeripheral
+    let peripheral: CBPeripheral
     private let cgmManager: EversenseCGMManager
     private let cryptoUtil = CryptoUtil()
-    private var connectCompletion: ((ConnectFailure?) -> Void)?
 
-    private var securityHandshakeCompleted = false
+    /// Guards `connectCompletion` and `connectCompleted`: the CoreBluetooth
+    /// delegate queue and the handshake Task can both end a connect, and only
+    /// the first outcome may fire the completion (exactly-once).
+    private let completionLock = NSLock()
+    private var connectCompletion: ((ConnectFailure?) -> Void)?
+    private var connectCompleted = false
+
+    private var _securityHandshakeCompleted = false
+
+    /// Set once the 365 auth flow has derived a session key; guarded by `writeLock`
+    /// because the handshake Task writes it and the delegate queue reads it.
+    private var securityHandshakeCompleted: Bool {
+        get {
+            writeLock.lock()
+            defer { writeLock.unlock() }
+            return _securityHandshakeCompleted
+        }
+        set {
+            writeLock.lock()
+            defer { writeLock.unlock() }
+            _securityHandshakeCompleted = newValue
+        }
+    }
     private var service: CBService?
     private var requestCharacteristic: CBCharacteristic?
 
     /// Services and characteristics have been discovered; writes are possible.
-    var isConfigured: Bool { requestCharacteristic != nil }
+    var isConfigured: Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        return requestCharacteristic != nil
+    }
 
     /// The 365 handshake failed on this link, so nothing can be decrypted until it is retried.
-    private(set) var needsHandshake = false
+    var needsHandshake: Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        return _needsHandshake
+    }
+    private var _needsHandshake = false
+
+    /// A 365 handshake is running; a second one must not start over the same link.
+    private var isHandshaking = false
     private var responseCharacteristic: CBCharacteristic?
 
-    private var buffer = Data([])
+    private var framingState = PacketFraming.State()
     private var packet: (any BasePacket)?
     private var writeQueue: EversenseKitDispatchGroup?
     private var writeResponse: AnyObject?
     private var isCleaningUp = false
     private let writeSerialQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.peripheralWriteQueue")
 
-    /// Protects `packet`, `writeQueue`, `writeResponse` and `isCleaningUp`, which are
-    /// touched both by the thread performing the write and by the CoreBluetooth delegate.
+    /// Protects `packet`, `writeQueue`, `writeResponse`, `isCleaningUp`,
+    /// `requestCharacteristic`, `responseCharacteristic`, `isHandshaking`,
+    /// `_needsHandshake` and `_securityHandshakeCompleted`, which are touched
+    /// both by the thread performing the write and by the CoreBluetooth delegate.
     private let writeLock = NSRecursiveLock()
 
     private let maxPacketSize: Int
@@ -46,7 +94,13 @@ class PeripheralManager: NSObject {
     func cleanup() {
         writeLock.lock()
         isCleaningUp = true
+        // Drop the pending write so a late response cannot signal a group that
+        // was already left, and the identity of the left group is the one that
+        // was actually pending when cleanup ran.
         let writeAction = writeQueue
+        writeQueue = nil
+        writeResponse = nil
+        packet = nil
         writeLock.unlock()
 
         writeAction?.leave()
@@ -54,30 +108,42 @@ class PeripheralManager: NSObject {
 
     func write<T>(_ packet: any BasePacket, timeout: TimeInterval = .seconds(5)) throws -> T {
         try writeSerialQueue.sync { [self] in
-            // cleanup() may have run while we were queued waiting for the queue
-            writeLock.lock()
-            let cleaningUp = isCleaningUp
-            writeLock.unlock()
-
-            guard !cleaningUp else {
-                throw NSError(domain: "PeripheralManager cleaned up", code: -1)
-            }
-
-            guard let characteristic = requestCharacteristic else {
-                logger.error("Not connected anymore...", type: .send)
-                throw NSError(domain: "Not connected anymore...", code: 0, userInfo: nil)
+            var data = packet.getRequestData()
+            guard !data.isEmpty else {
+                // Nothing to send: fail immediately instead of waiting for the timeout.
+                logger.error("Refusing to write an empty request packet", type: .send)
+                throw NSError(domain: "Empty request data", code: 0, userInfo: nil)
             }
 
             let writeQ = EversenseKitDispatchGroup()
             writeQ.enter()
 
+            let characteristic: CBCharacteristic
             writeLock.lock()
+            // cleanup() may have run while we were queued waiting for the serial queue
+            guard !isCleaningUp else {
+                writeLock.unlock()
+                writeQ.leave()
+                throw NSError(domain: "PeripheralManager cleaned up", code: -1)
+            }
+
+            guard let currentCharacteristic = requestCharacteristic else {
+                writeLock.unlock()
+                writeQ.leave()
+                logger.error("Not connected anymore...", type: .send)
+                throw NSError(domain: "Not connected anymore...", code: 0, userInfo: nil)
+            }
+            characteristic = currentCharacteristic
+
             self.packet = packet
             writeQueue = writeQ
             writeResponse = nil
             writeLock.unlock()
 
-            var data = packet.getRequestData()
+            // Absolute deadline: chunk pacing below cannot consume the caller's
+            // timeout budget, and the interval is not truncated to whole seconds.
+            let deadline = DispatchTime.now().advanced(by: .milliseconds(Int((timeout * 1000).rounded())))
+
             if cgmManager.state.security == .none {
                 logger.debug("[RAW] Writing data -> \(data.hexString())", type: .send)
                 peripheral.writeValue(data, for: characteristic, type: .withoutResponse)
@@ -85,17 +151,19 @@ class PeripheralManager: NSObject {
                 if packet.responseType != Eversense365.PacketIds.AuthenticateV2ResponseId.rawValue {
                     data = cryptoUtil.encrypt(data: data)
                 }
-                let encodedMessage = EncodingOperations.encode(data: data, chunkSize: maxPacketSize)
+                let encodedMessage = try EncodingOperations.encode(data: data, chunkSize: maxPacketSize)
                 for message in EncodingOperations.split(data: encodedMessage, chunkSize: maxPacketSize) {
                     logger.debug("[ENCODED] Writing data -> \(message.hexString())", type: .send)
 
                     peripheral.writeValue(message, for: characteristic, type: .withoutResponse)
+                    // Pacing for the without-response writes; the deadline above
+                    // already accounts for it.
                     Thread.sleep(forTimeInterval: .milliseconds(100))
                 }
             }
 
-            // Wait for response or timeout timer...
-            _ = writeQ.wait(timeout: .now().advanced(by: .seconds(Int(timeout))))
+            // Wait for response or timeout deadline...
+            _ = writeQ.wait(timeout: deadline)
 
             writeLock.lock()
             writeQueue = nil
@@ -128,13 +196,31 @@ class PeripheralManager: NSObject {
     }
 
     private func failConnect(_ reason: ConnectFailure) {
-        connectCompletion?(reason)
+        completionLock.lock()
+        guard !connectCompleted else {
+            completionLock.unlock()
+            return
+        }
+        connectCompleted = true
+        let completion = connectCompletion
         connectCompletion = nil
+        completionLock.unlock()
+
+        completion?(reason)
     }
 
     private func succeedConnect() {
-        connectCompletion?(nil)
+        completionLock.lock()
+        guard !connectCompleted else {
+            completionLock.unlock()
+            return
+        }
+        connectCompleted = true
+        let completion = connectCompletion
         connectCompletion = nil
+        completionLock.unlock()
+
+        completion?(nil)
     }
 }
 
@@ -188,8 +274,10 @@ extension PeripheralManager: CBPeripheralDelegate {
             }
 
             cgmManager.updateState { $0.security = tier.security }
+            writeLock.lock()
             self.requestCharacteristic = requestCharacteristic
             self.responseCharacteristic = responseCharacteristic
+            writeLock.unlock()
 
             logger.debug(tier.log)
             peripheral.setNotifyValue(true, for: responseCharacteristic)
@@ -222,17 +310,49 @@ extension PeripheralManager: CBPeripheralDelegate {
     }
 
     private func runHandshakeV2() {
-        needsHandshake = false
-        Task {
-            await authFlowV2()
-            needsHandshake = !securityHandshakeCompleted
+        writeLock.lock()
+        guard !isHandshaking else {
+            // A handshake is already running on this link; starting a second one
+            // would interleave auth writes over the same session.
+            writeLock.unlock()
+            return
         }
+        isHandshaking = true
+        _needsHandshake = false
+        writeLock.unlock()
+
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+
+            await self.authFlowV2()
+            self.finishHandshake()
+        }
+    }
+
+    /// Clears the in-flight handshake flag and records whether the handshake
+    /// succeeded. Synchronous so the lock use stays out of the Task's async
+    /// context.
+    private func finishHandshake() {
+        writeLock.lock()
+        isHandshaking = false
+        _needsHandshake = !_securityHandshakeCompleted
+        writeLock.unlock()
+    }
+
+    /// Retries the 365 handshake if the last attempt failed; no-op otherwise.
+    func retryHandshakeIfNeeded() {
+        guard needsHandshake else {
+            return
+        }
+        runHandshakeV2()
     }
 
     func peripheral(_: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         if let error = error {
             logger.error("Received error on value update: \(error.localizedDescription)", type: .receive)
-            connectCompletion?(ConnectFailure.unknown(reason: "Received error on value update: \(error.localizedDescription)"))
+            failConnect(.unknown(reason: "Received error on value update: \(error.localizedDescription)"))
             return
         }
 
@@ -242,15 +362,15 @@ extension PeripheralManager: CBPeripheralDelegate {
         }
 
         let isE3 = cgmManager.state.security == .none
-        guard PacketFraming.appendReceivedChunk(data, to: &buffer, isE3: isE3) else {
+        guard PacketFraming.appendReceivedChunk(data, to: &framingState, isE3: isE3) else {
             return
         }
-        var actualData = Data(buffer)
+        var actualData = Data(framingState.payload)
 
         if !isE3, needsHandshake {
             // The transmitter is pushing to a link whose handshake failed; retry it now
             logger.info("Received data on an unauthenticated link, retrying handshake", type: .receive)
-            buffer = Data()
+            framingState.reset()
             runHandshakeV2()
             return
         }
@@ -260,13 +380,13 @@ extension PeripheralManager: CBPeripheralDelegate {
             actualData = cryptoUtil.decrypt(data: actualData)
             guard !actualData.isEmpty else {
                 logger.error("Failed to decrypt payload", type: .receive)
-                buffer = Data()
+                framingState.reset()
                 return
             }
         }
 
         logger.debug("Decrypted payload: \(actualData.hexString())", type: .receive)
-        buffer = Data()
+        framingState.reset()
 
         if handleKeepAlive(actualData) {
             return
@@ -413,7 +533,7 @@ extension PeripheralManager {
             succeedConnect()
         } catch {
             logger.error("Failed to SaveBleBondingInformationResponse: \(error.localizedDescription)")
-            connectCompletion?(.failedToFetchFleetKey(reason: error.localizedDescription))
+            failConnect(.failedToFetchFleetKey(reason: error.localizedDescription))
         }
     }
 }
@@ -422,11 +542,17 @@ extension PeripheralManager {
 extension PeripheralManager {
     private func authFlowV2() async {
         if cgmManager.state.publicKeyV2 == nil || cgmManager.state.privateKeyV2 == nil || cgmManager.state.clientIdV2 == nil {
-            let (newPrivateKey, newPublicKey, newClientId) = cryptoUtil.generateKeyPair()
-            cgmManager.updateState {
-                $0.publicKeyV2 = newPublicKey
-                $0.privateKeyV2 = newPrivateKey
-                $0.clientIdV2 = newClientId
+            do {
+                let (newPrivateKey, newPublicKey, newClientId) = try cryptoUtil.generateKeyPair()
+                cgmManager.updateState {
+                    $0.publicKeyV2 = newPublicKey
+                    $0.privateKeyV2 = newPrivateKey
+                    $0.clientIdV2 = newClientId
+                }
+            } catch {
+                logger.error("Failed to generate keypair: \(error.localizedDescription)")
+                failConnect(.preconditionFailed(reason: "Failed to generate keypair..."))
+                return
             }
         }
 
