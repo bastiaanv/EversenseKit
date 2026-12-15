@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetCompletedCalibrationsCountResponse {
-            GetCompletedCalibrationsCountResponse(
+            guard data.count >= start + 2 else {
+                logger.error("Completed calibrations count response too short - count: \(data.count)")
+                return GetCompletedCalibrationsCountResponse(value: 0)
+            }
+
+            return GetCompletedCalibrationsCountResponse(
                 value: UInt16(data[start]) | (UInt16(data[start + 1]) << 8)
             )
         }

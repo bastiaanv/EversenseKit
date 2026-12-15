@@ -241,6 +241,14 @@ extension BasePacket {
         }
     }
 
+    /// The response payload after the header offset, with `start` clamped to the
+    /// received length: a truncated packet yields a shorter (possibly empty)
+    /// slice instead of an out-of-bounds range. `start` is consumed exclusively
+    /// by the E3 parsers, which add their own per-field length guards.
+    func payload(of data: Data) -> Data {
+        data.subdata(in: min(start, data.count) ..< data.count)
+    }
+
     func checkPacket(data: Data, doChecksum: Bool) -> Bool {
         // Minlength of a packet is 2
         guard data.count >= 2 else {

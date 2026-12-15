@@ -51,9 +51,19 @@ enum BinaryOperations {
     }
 
     static func toTimeZoneArray() -> Data {
-        let offset = TimeInterval(Double(abs(TimeZone.current.secondsFromGMT())))
-        let hour = UInt8(offset.hours)
-        let minute = UInt8(offset.minutes.truncatingRemainder(dividingBy: 60))
+        // abs() keeps the historical sign-discarding wire semantics.
+        return timeZoneArray(offsetSeconds: abs(TimeZone.current.secondsFromGMT()))
+    }
+
+    /// Encodes a UTC offset given in seconds. The narrowing conversions trap on
+    /// non-finite or out-of-range Doubles, so the components are clamped into
+    /// the field widths the wire format packs (5 hour bits, 6 minute bits).
+    static func timeZoneArray(offsetSeconds: Int) -> Data {
+        let offset = TimeInterval(Double(offsetSeconds))
+        let hours = offset.hours
+        let minutes = offset.minutes.truncatingRemainder(dividingBy: 60)
+        let hour = UInt8(hours.isFinite ? min(max(hours, 0), 31) : 0)
+        let minute = UInt8(minutes.isFinite ? min(max(minutes, 0), 63) : 0)
 
         let byte1 = ((minute & 7) << 5)
         let byte2 = (hour << 3) | ((minute & 56) >> 3)
