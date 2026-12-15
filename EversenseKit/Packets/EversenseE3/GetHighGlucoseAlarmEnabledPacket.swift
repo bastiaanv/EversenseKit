@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetHighGlucoseAlarmEnabledResponse {
-            GetHighGlucoseAlarmEnabledResponse(
+            guard data.count >= start + 1 else {
+                logger.error("High glucose alarm enabled response too short - count: \(data.count)")
+                return GetHighGlucoseAlarmEnabledResponse(value: false)
+            }
+
+            return GetHighGlucoseAlarmEnabledResponse(
                 value: data[start] == 0x55
             )
         }

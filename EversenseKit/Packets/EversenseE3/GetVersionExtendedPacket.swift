@@ -23,6 +23,11 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetVersionExtendedResponse {
+            guard data.count >= start + 4 else {
+                logger.error("Extended version response too short - count: \(data.count)")
+                return GetVersionExtendedResponse(extVersion: "")
+            }
+
             let extVersion = data[start ..< start + 4].compactMap { String(UnicodeScalar($0)) }.joined()
             return GetVersionExtendedResponse(extVersion: extVersion)
         }

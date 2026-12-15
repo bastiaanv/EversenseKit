@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetNextCalibrationDateResponse {
-            GetNextCalibrationDateResponse(
+            guard data.count >= start + 2 else {
+                logger.error("Next calibration date response too short - count: \(data.count)")
+                return GetNextCalibrationDateResponse(date: DateComponents())
+            }
+
+            return GetNextCalibrationDateResponse(
                 date: BinaryOperations.toDateComponents(data: data, start: start)
             )
         }

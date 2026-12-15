@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetSensorIdResponse {
-            GetSensorIdResponse(
+            guard data.count >= start + 4 else {
+                logger.error("Sensor ID response too short - count: \(data.count)")
+                return GetSensorIdResponse(sensorId: Data())
+            }
+
+            return GetSensorIdResponse(
                 sensorId: Data(data.subdata(in: start ..< start + 4))
             )
         }

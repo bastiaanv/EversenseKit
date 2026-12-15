@@ -3,7 +3,28 @@ import LoopKit
 extension Eversense365 {
     static let fakeAppVersion = "8.0.4"
     static let logger = EversenseLogger(category: "TransmitterState365")
-    static var sensorIdLength = 0x00
+
+    /// Sensor ID length in bytes reported by the transmitter during
+    /// GetSensorInformation. Guarded by `sensorIdLengthLock`: fullSync updates it
+    /// on the CGM operation queue while packet parsing reads it on BLE/Task
+    /// threads. A stored 0 (never set, e.g. before the first full sync) falls back
+    /// to the firmware-documented length on read so offsets are never silently
+    /// computed from zero.
+    private static let sensorIdLengthLock = NSLock()
+    private static var _sensorIdLength = 0x00
+
+    static var sensorIdLength: Int {
+        get {
+            sensorIdLengthLock.lock()
+            defer { sensorIdLengthLock.unlock() }
+            return _sensorIdLength == 0x00 ? 0x0A : _sensorIdLength
+        }
+        set {
+            sensorIdLengthLock.lock()
+            defer { sensorIdLengthLock.unlock() }
+            _sensorIdLength = newValue
+        }
+    }
 
     static func readGlucoseData(
         cgmManager: EversenseCGMManager,
@@ -52,23 +73,6 @@ extension Eversense365 {
         }
     }
 
-    private static func getRecentGlucose(peripheralManager: PeripheralManager) -> GetGlucoseDataResponse? {
-        do {
-            let response: GetGlucoseDataResponse = try peripheralManager.write(GetGlucoseDataPacket())
-            guard response.glucoseInMgDl < 0x01C2 else {
-                let message =
-                    "Invalid Glucose data - value: \(response.glucoseInMgDl) mg/dl, timestamp: \(response.glucoseDatetime)"
-                logger.warning(message)
-                return nil
-            }
-
-            return response
-        } catch {
-            logger.error("Failed to fetch Glucose data - error: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
     static func fullSync(
         peripheralManager: PeripheralManager,
         cgmManager: EversenseCGMManager
@@ -87,7 +91,7 @@ extension Eversense365 {
 
             sensorIdLength = sensorInformation.sensorIdLength
 
-            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - Date.nowWithTimezone()
+            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - (Date.nowWithTimezone() ?? Date.now)
                 .timeIntervalSince1970
             if abs(timeDifference) >= TimeInterval.seconds(10) {
                 logger.info("Updating transmitter datetime -> current date \(sensorInformation.transmitterDatetime)")
@@ -111,7 +115,6 @@ extension Eversense365 {
             logger.debug("Sending GetActiveAlarmsPacket")
             let alarmsRequest = GetActiveAlarmsPacket(currentGlucose: cgmManager.state.recentGlucoseInMgDl ?? 0)
             let activeAlarms: GetActiveAlarmsResponse = try peripheralManager.write(alarmsRequest)
-            cgmManager.handleAlarm(alarms: activeAlarms.alarms)
 
             cgmManager.updateState {
                 $0.isSyncing = false
@@ -155,6 +158,9 @@ extension Eversense365 {
                 $0.repeatHighTimeout = patientSettings.repeatHighTimeout
             }
 
+            // Alarm side effects fire only once the sync has been applied; a failure after this point must not raise alarms for an incomplete sync. The alarms are re-read on the next sync.
+            cgmManager.handleAlarm(alarms: activeAlarms.alarms)
+
             if cgmManager.state.shouldUploadToEversenseDMS {
                 do {
                     logger.debug("Reading battery logs")
@@ -172,6 +178,9 @@ extension Eversense365 {
                             $0.lastBatteryRecord = batteryLogResponse.rangeTo
                             $0.batteryReadingsToUpload.append(contentsOf: batteryLogResponse.logs)
                         }
+                    } else {
+                        // Up-to-date, not a failure — but keep the skip visible.
+                        logger.debug("[365] Battery log range is up-to-date, nothing to read")
                     }
 
                     logger.debug("Reading rawGlucose logs")
@@ -192,6 +201,9 @@ extension Eversense365 {
                             $0.lastRawGlucoseRecord = rawGlucoseLogResponse.rangeTo
                             $0.rawGlucoseReadingsToUpload.append(contentsOf: rawGlucoseLogResponse.logs)
                         }
+                    } else {
+                        // Up-to-date, not a failure — but keep the skip visible.
+                        logger.debug("[365] Raw glucose log range is up-to-date, nothing to read")
                     }
                 } catch {
                     logger.error("[365] Failed to read DMS diagnostic logs: \(error)")
@@ -206,57 +218,55 @@ extension Eversense365 {
         }
     }
 
+    /// Writes the transmitter settings. Throws when a write or its response
+    /// fails, so callers can tell a failed write from a successful one.
     static func writeTransmitterSettings(
         peripheralManager: PeripheralManager,
         data: TransmitterSettings
-    ) {
-        do {
-            logger.debug("Write vibration")
-            let _: SetDoNotDisturbResponse = try peripheralManager.write(SetDoNotDisturbRequest(vibrationEnabled: data.vibrationMode))
+    ) throws {
+        logger.debug("Write vibration")
+        let _: SetDoNotDisturbResponse = try peripheralManager.write(SetDoNotDisturbRequest(vibrationEnabled: data.vibrationMode))
 
-            logger.debug("Write glucose alerts")
-            let _: SetHighGlucoseAlarmEnabledResponse = try peripheralManager
-                .write(SetHighGlucoseAlarmEnabledPacket(enabled: data.glucoseHighEnabled))
-            let _: SetHighGlucoseAlarmResponse = try peripheralManager
-                .write(SetHighGlucoseAlarmPacket(value: data.glucoseHighInMgDl))
-            let _: SetLowGlucoseAlarmResponse = try peripheralManager
-                .write(SetLowGlucoseAlarmPacket(value: data.glucoseLowInMgDl))
+        logger.debug("Write glucose alerts")
+        let _: SetHighGlucoseAlarmEnabledResponse = try peripheralManager
+            .write(SetHighGlucoseAlarmEnabledPacket(enabled: data.glucoseHighEnabled))
+        let _: SetHighGlucoseAlarmResponse = try peripheralManager
+            .write(SetHighGlucoseAlarmPacket(value: data.glucoseHighInMgDl))
+        let _: SetLowGlucoseAlarmResponse = try peripheralManager
+            .write(SetLowGlucoseAlarmPacket(value: data.glucoseLowInMgDl))
 
-            logger.debug("Write rate alerts")
-            let _: SetRateRisingEnabledResponse = try peripheralManager
-                .write(SetRateRisingEnabledPacket(enabled: data.rateRisingEnabled))
-            let _: SetRateRisingThresholdResponse = try peripheralManager
-                .write(SetRateRisingThresholdPacket(value: data.rateRisingThreshold))
-            let _: SetRateFallingEnabledResponse = try peripheralManager
-                .write(SetRateFallingEnabledPacket(enabled: data.rateFallingEnabled))
-            let _: SetRateFallingThresholdResponse = try peripheralManager
-                .write(SetRateFallingThresholdPacket(value: data.rateFallingThreshold))
+        logger.debug("Write rate alerts")
+        let _: SetRateRisingEnabledResponse = try peripheralManager
+            .write(SetRateRisingEnabledPacket(enabled: data.rateRisingEnabled))
+        let _: SetRateRisingThresholdResponse = try peripheralManager
+            .write(SetRateRisingThresholdPacket(value: data.rateRisingThreshold))
+        let _: SetRateFallingEnabledResponse = try peripheralManager
+            .write(SetRateFallingEnabledPacket(enabled: data.rateFallingEnabled))
+        let _: SetRateFallingThresholdResponse = try peripheralManager
+            .write(SetRateFallingThresholdPacket(value: data.rateFallingThreshold))
 
-            logger.debug("Write prediction alerts")
-            let _: SetPredictionLowEnabledResponse = try peripheralManager
-                .write(SetPredictionLowEnabledPacket(enabled: data.predictiveLowEnabled))
-            let _: SetPredictionLowIntervalResponse = try peripheralManager
-                .write(SetPredictionLowIntervalPacket(time: data.predictiveLowTime))
-            let _: SetPredictionLowThresholdResponse = try peripheralManager
-                .write(SetPredictionLowThresholdPacket(value: data.predictiveLowThreshold))
-            let _: SetPredictionHighEnabledResponse = try peripheralManager
-                .write(SetPredictionHighEnabledPacket(enabled: data.predictiveHighEnabled))
-            let _: SetPredictionHighIntervalResponse = try peripheralManager
-                .write(SetPredictionHighIntervalPacket(time: data.predictiveHighTime))
-            let _: SetPredictionHighThresholdResponse = try peripheralManager
-                .write(SetPredictionHighThresholdPacket(value: data.predictiveHighThreshold))
+        logger.debug("Write prediction alerts")
+        let _: SetPredictionLowEnabledResponse = try peripheralManager
+            .write(SetPredictionLowEnabledPacket(enabled: data.predictiveLowEnabled))
+        let _: SetPredictionLowIntervalResponse = try peripheralManager
+            .write(SetPredictionLowIntervalPacket(time: data.predictiveLowTime))
+        let _: SetPredictionLowThresholdResponse = try peripheralManager
+            .write(SetPredictionLowThresholdPacket(value: data.predictiveLowThreshold))
+        let _: SetPredictionHighEnabledResponse = try peripheralManager
+            .write(SetPredictionHighEnabledPacket(enabled: data.predictiveHighEnabled))
+        let _: SetPredictionHighIntervalResponse = try peripheralManager
+            .write(SetPredictionHighIntervalPacket(time: data.predictiveHighTime))
+        let _: SetPredictionHighThresholdResponse = try peripheralManager
+            .write(SetPredictionHighThresholdPacket(value: data.predictiveHighThreshold))
 
-            logger.debug("Write timeouts")
-            let _: SetBleDisconnectResponse = try peripheralManager.write(SetBleDisconnectPacket(interval: data.bleDisconnect))
-            let _: SetRepeatLowGlucoseResponse = try peripheralManager
-                .write(SetRepeatLowGlucosePacket(interval: data.repeatAlarmLow))
-            let _: SetRepeatHighGlucoseResponse = try peripheralManager
-                .write(SetRepeatHighGlucosePacket(interval: data.repeatAlarmHigh))
+        logger.debug("Write timeouts")
+        let _: SetBleDisconnectResponse = try peripheralManager.write(SetBleDisconnectPacket(interval: data.bleDisconnect))
+        let _: SetRepeatLowGlucoseResponse = try peripheralManager
+            .write(SetRepeatLowGlucosePacket(interval: data.repeatAlarmLow))
+        let _: SetRepeatHighGlucoseResponse = try peripheralManager
+            .write(SetRepeatHighGlucosePacket(interval: data.repeatAlarmHigh))
 
-            logger.info("[365] Transmitter settings have been written - timestamp: \(Date.now)")
-        } catch {
-            logger.error("[365] Something went wrong setting transmitter settings: \(error)")
-        }
+        logger.info("[365] Transmitter settings have been written - timestamp: \(Date.now)")
     }
 
     static func updateSignalStrength(cgmManager: EversenseCGMManager) -> GetSignalStrenghtResponse? {
@@ -286,7 +296,8 @@ extension Eversense365 {
 
     static func calibrateSensors(cgmManager: EversenseCGMManager, glucoseInMgDl: UInt16, timestamp: Date) throws {
         do {
-            logger.info("Sending SetBloodGlucosePointPacket - glucose: \(glucoseInMgDl)mg/dl, timestamp: \(timestamp)")
+            // The calibration glucose value is health data: log the timestamp only.
+            logger.info("Sending SetBloodGlucosePointPacket - timestamp: \(timestamp)")
 
             let _: SetBloodGlucosePointResponse = try cgmManager.bluetoothManager
                 .write(SetBloodGlucosePointPacket(glucoseInMgDl: glucoseInMgDl, timestamp: timestamp))
@@ -298,8 +309,13 @@ extension Eversense365 {
         }
     }
 
-    static func handleError(data: Data) {
-        // TODO: Emit error
-        logger.warning("Received error from transmitter - data: \(data.hexString())")
+    /// Parses and logs a transmitter error response, returning the typed error
+    /// so `PeripheralManager` can fail the pending write with it.
+    static func handleError(data: Data) -> TransmitterError {
+        let error = TransmitterError.parseErrorResponse(data: data)
+        // Redaction strategy: the payload is never logged, only the parsed
+        // error, code or length.
+        logger.warning("[365] Received error from transmitter - \(error.localizedDescription)")
+        return error
     }
 }
