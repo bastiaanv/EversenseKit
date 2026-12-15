@@ -1,5 +1,15 @@
+enum EncodingOperationsError: Error, Equatable {
+    case invalidChunkSize(Int) // payload per chunk must be > 0 bytes
+}
+
 enum EncodingOperations {
-    public static func encode(data: Data, chunkSize: Int = 20) -> Data {
+    public static func encode(data: Data, chunkSize: Int = 20) throws -> Data {
+        // chunkSize carries a 2-byte header, so anything <= 2 leaves zero or a
+        // negative payload size and would divide by zero (or worse) below.
+        guard chunkSize > 2 else {
+            throw EncodingOperationsError.invalidChunkSize(chunkSize)
+        }
+
         let chunkSize = chunkSize - 2
         let totalChunks = (data.count / chunkSize) + 1
         var result = Data()

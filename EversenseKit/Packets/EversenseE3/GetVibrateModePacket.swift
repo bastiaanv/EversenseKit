@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetVibrateModeResponse {
-            GetVibrateModeResponse(
+            guard data.count >= start + 1 else {
+                logger.error("Vibrate mode response too short - count: \(data.count)")
+                return GetVibrateModeResponse(value: nil)
+            }
+
+            return GetVibrateModeResponse(
                 value: data[start] == 0 ? false : data[start] == 0x55 ? true : nil
             )
         }

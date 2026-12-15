@@ -42,7 +42,11 @@ struct CryptoUtilTests {
             throw NSError(domain: "EMPTY salt", code: 0, userInfo: nil)
         }
 
-        let x = (salt.toInt64() & Int64(-16384)) | count
+        guard let saltValue = salt.toInt64() else {
+            throw NSError(domain: "UNSUPPORTED salt", code: 0, userInfo: nil)
+        }
+
+        let x = (saltValue & Int64(-16384)) | count
         let data = x.toData(length: 8)
         #expect(data == Data(hexString: "01806B558126B96F"))
     }

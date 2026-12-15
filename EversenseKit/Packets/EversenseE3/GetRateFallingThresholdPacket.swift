@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetRateFallingThresholdResponse {
-            GetRateFallingThresholdResponse(
+            guard data.count >= start + 1 else {
+                logger.error("Rate falling threshold response too short - count: \(data.count)")
+                return GetRateFallingThresholdResponse(value: 0)
+            }
+
+            return GetRateFallingThresholdResponse(
                 value: Double(data[start]) / 10
             )
         }

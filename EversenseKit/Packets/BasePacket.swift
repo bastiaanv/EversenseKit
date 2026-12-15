@@ -241,6 +241,11 @@ extension BasePacket {
         }
     }
 
+    /// Response payload after the header offset; `start` is clamped to the received length, so a truncated packet yields a shorter slice instead of an out-of-bounds range.
+    func payload(of data: Data) -> Data {
+        data.subdata(in: min(start, data.count) ..< data.count)
+    }
+
     func checkPacket(data: Data, doChecksum: Bool) -> Bool {
         // Minlength of a packet is 2
         guard data.count >= 2 else {
@@ -263,6 +268,13 @@ extension BasePacket {
 
         if !doChecksum {
             return true
+        }
+
+        // The checksum covers everything before the trailing two bytes; a bare
+        // two-byte packet carries no payload and must never pass verification.
+        guard data.count >= 3 else {
+            logger.error("Response too short for checksum - data: \(data.hexString())")
+            return false
         }
 
         let packet = Data(data.dropLast(2))

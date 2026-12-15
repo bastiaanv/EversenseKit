@@ -2,6 +2,8 @@ public enum EversenseApiZone: UInt8 {
     case US = 1
     case OutsideUS = 2
 
+    private static let usEcmsBaseUrl = "https://usecmapi.eversensedms.com/ecmsmobileappapi/"
+
     var label: String {
         switch self {
         case .US: return String(localized: "US", comment: "us label apizone")
@@ -18,10 +20,20 @@ public enum EversenseApiZone: UInt8 {
         }
     }
 
+    var ecmsUrl: String? {
+        switch self {
+        case .US:
+            return Self.usEcmsBaseUrl
+        case .OutsideUS:
+            // TODO: OUS ECMS host pending availability
+            return nil
+        }
+    }
+
     var diagnosticUrl: String {
         switch self {
         case .US:
-            return "https://usmobileappmsprod.eversensedms.com/api/v1.0/DiagnosticLog/"
+            return Self.usEcmsBaseUrl + "api/v1/DiagnosticLog/"
         case .OutsideUS:
             return "https://ousmobileappmsprod.eversensedms.com/api/v1.0/DiagnosticLog/"
         }

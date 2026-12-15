@@ -34,7 +34,8 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetGlucoseAlertsAndStatusPacketResonse {
-            var content = data.subdata(in: start ..< data.count)
+            // payload(of:) clamps `start`; the flag padding below keeps the 13 indexed reads in bounds.
+            var content = payload(of: data)
             if content.count < STATUS_FLAG_COUNT {
                 content.append(Data(repeating: 0, count: STATUS_FLAG_COUNT - content.count))
             }
