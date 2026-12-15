@@ -145,7 +145,9 @@ class PeripheralManager: NSObject {
             let deadline = DispatchTime.now().advanced(by: .milliseconds(Int((timeout * 1000).rounded())))
 
             if cgmManager.state.security == .none {
-                logger.debug("[RAW] Writing data -> \(data.hexString())", type: .send)
+                // Request payloads can contain auth material and health data:
+                // log the packet type and length only.
+                logger.debug("[RAW] Writing \(type(of: packet)) - \(data.count) bytes", type: .send)
                 peripheral.writeValue(data, for: characteristic, type: .withoutResponse)
             } else {
                 if packet.responseType != Eversense365.PacketIds.AuthenticateV2ResponseId.rawValue {
@@ -153,7 +155,7 @@ class PeripheralManager: NSObject {
                 }
                 let encodedMessage = try EncodingOperations.encode(data: data, chunkSize: maxPacketSize)
                 for message in EncodingOperations.split(data: encodedMessage, chunkSize: maxPacketSize) {
-                    logger.debug("[ENCODED] Writing data -> \(message.hexString())", type: .send)
+                    logger.debug("[ENCODED] Writing \(type(of: packet)) chunk - \(message.count) bytes", type: .send)
 
                     peripheral.writeValue(message, for: characteristic, type: .withoutResponse)
                     // Pacing for the without-response writes; the deadline above
@@ -385,7 +387,9 @@ extension PeripheralManager: CBPeripheralDelegate {
             }
         }
 
-        logger.debug("Decrypted payload: \(actualData.hexString())", type: .receive)
+        // Received payloads can contain auth material and health data: log the
+        // length only.
+        logger.debug("Received payload - \(actualData.count) bytes", type: .receive)
         framingState.reset()
 
         if handleKeepAlive(actualData) {
@@ -488,14 +492,14 @@ extension PeripheralManager: CBPeripheralDelegate {
         writeLock.unlock()
 
         guard let activePacket else {
-            logger.error("No active packet - data: \(actualData.hexString())", type: .receive)
+            logger.error("No active packet - \(actualData.count) bytes", type: .receive)
             return
         }
 
         guard activePacket.checkPacket(data: actualData, doChecksum: isE3) else {
             logger
                 .warning(
-                    "Received invalid response, invalid response code or checksum failed - data: \(actualData.hexString())",
+                    "Received invalid response, invalid response code or checksum failed - \(actualData.count) bytes",
                     type: .receive
                 )
             return
@@ -514,7 +518,7 @@ extension PeripheralManager: CBPeripheralDelegate {
         writeLock.unlock()
 
         guard let stream else {
-            logger.warning("No pending writeQueue - data: \(actualData.hexString())", type: .receive)
+            logger.warning("No pending writeQueue - \(actualData.count) bytes", type: .receive)
             return
         }
 
@@ -632,7 +636,8 @@ extension PeripheralManager {
 
                 cgmManager.updateState { $0.certificateV2 = certificate }
                 guard let certificateData = Data(hexString: certificate) else {
-                    logger.error("Could not parse certificate - data: \(certificate)")
+                    // The certificate is key material: log its length only.
+                    logger.error("Could not parse certificate - \(certificate.count) chars")
                     failConnect(.preconditionFailed(reason: "No cert available..."))
                     return
                 }

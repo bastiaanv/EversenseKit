@@ -54,8 +54,9 @@ extension Eversense365 {
                 let offsetStart = i * 3 + 3
                 // An alarm reads through offsetStart + 2 (code, flag, priority).
                 guard data.count >= offsetStart + 3 else {
+                    // Alarm payloads can contain health data: log the length only.
                     let message =
-                        "Missing data for alarms - data: \(data.hexString()), count: \(count), offsetStart: \(offsetStart)"
+                        "Missing data for alarms - \(data.count) bytes, count: \(count), offsetStart: \(offsetStart)"
                     logger.warning(message)
                     break
                 }

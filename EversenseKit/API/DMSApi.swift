@@ -549,9 +549,10 @@ enum DMSApi {
             request.httpBody = body
 
             let (data, response) = try await URLSession.shared.data(for: request)
+            // Response bodies carry health data: log the endpoint and status only.
             logger
                 .info(
-                    "Server response \(String(describing: url.pathComponents.last)): \((response as? HTTPURLResponse)?.statusCode ?? -1), data: \(String(data: data, encoding: .utf8) ?? "No data")"
+                    "Server response \(String(describing: url.pathComponents.last)): \((response as? HTTPURLResponse)?.statusCode ?? -1)"
                 )
 
             return evaluate(data: data, response: response, ecmsEnvelope: ecmsEnvelope)
@@ -568,9 +569,9 @@ enum DMSApi {
             return .networkError("Invalid response type")
         }
 
-        let body = String(data: data, encoding: .utf8) ?? "No data"
         guard (200 ..< 300).contains(http.statusCode) else {
-            return .rejected("HTTP \(http.statusCode): \(body)")
+            // Bodies can carry health data: keep the status code for diagnosis only.
+            return .rejected("HTTP \(http.statusCode)")
         }
 
         guard ecmsEnvelope, let envelope = try? JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data) else {
@@ -578,9 +579,10 @@ enum DMSApi {
         }
 
         guard envelope.success != false else {
+            // The ECMS error summaries explain which fields the server rejected.
             let reasons = (envelope.errors ?? []).map(\.summary).filter { !$0.isEmpty }
             let message = reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")
-            logger.error("ECMS rejected request: \(message) (response: \(body))")
+            logger.error("ECMS rejected request: \(message)")
             return .rejected(message)
         }
 
@@ -751,10 +753,9 @@ enum DMSApi {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode < 400 else {
-            let message =
-                "Got invalid response from \(url.lastPathComponent): \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
-
-            logger.error(message)
+            // Bodies can carry follower emails/names or health data: log the
+            // endpoint and status only.
+            logger.error("Got invalid response from \(url.lastPathComponent): \((response as? HTTPURLResponse)?.statusCode ?? -1)")
             throw URLError(.badServerResponse)
         }
 
@@ -772,12 +773,13 @@ enum DMSApi {
                 request.httpBody = try JSONEncoder().encode(body)
             }
 
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await URLSession.shared.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode < 400 else {
-                let message =
-                    "Got invalid response from \(errorContext): \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
-
-                logger.error(message)
+                // Bodies can carry follower emails/names: log the context and
+                // status only.
+                logger.error(
+                    "Got invalid response from \(errorContext): \((response as? HTTPURLResponse)?.statusCode ?? -1)"
+                )
                 return
             }
 

@@ -473,13 +473,17 @@ struct Credentials: Codable {
 
 extension KeychainManager {
     private static let ServiceKey = "com.bastiaanv.Eversensekit"
+    private static let logger = EversenseLogger(category: "KeychainManager")
 
     func getEversenseCredentials() -> Credentials? {
         do {
             let credentials = try getGenericPasswordForServiceAsData(Self.ServiceKey)
             return try JSONDecoder().decode(Credentials.self, from: credentials)
         } catch {
-            print("Failed to fetch credentials: \(error)")
+            // Route through the logger (os_log `.private`) instead of `print`, and
+            // log only the error domain/code — never the credential payload.
+            let nsError = error as NSError
+            Self.logger.error("Failed to fetch credentials - domain: \(nsError.domain), code: \(nsError.code)")
             return nil
         }
     }

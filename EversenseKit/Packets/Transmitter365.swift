@@ -77,9 +77,8 @@ extension Eversense365 {
         do {
             let response: GetGlucoseDataResponse = try peripheralManager.write(GetGlucoseDataPacket())
             guard response.glucoseInMgDl < 0x01C2 else {
-                let message =
-                    "Invalid Glucose data - value: \(response.glucoseInMgDl) mg/dl, timestamp: \(response.glucoseDatetime)"
-                logger.warning(message)
+                // Health values stay out of logs; the timestamp pins the bad sample.
+                logger.warning("Invalid Glucose data - timestamp: \(response.glucoseDatetime)")
                 return nil
             }
 
@@ -307,7 +306,8 @@ extension Eversense365 {
 
     static func calibrateSensors(cgmManager: EversenseCGMManager, glucoseInMgDl: UInt16, timestamp: Date) throws {
         do {
-            logger.info("Sending SetBloodGlucosePointPacket - glucose: \(glucoseInMgDl)mg/dl, timestamp: \(timestamp)")
+            // The calibration glucose value is health data: log the timestamp only.
+            logger.info("Sending SetBloodGlucosePointPacket - timestamp: \(timestamp)")
 
             let _: SetBloodGlucosePointResponse = try cgmManager.bluetoothManager
                 .write(SetBloodGlucosePointPacket(glucoseInMgDl: glucoseInMgDl, timestamp: timestamp))
@@ -321,6 +321,7 @@ extension Eversense365 {
 
     static func handleError(data: Data) {
         // TODO: Emit error
-        logger.warning("Received error from transmitter - data: \(data.hexString())")
+        // Error payloads can contain health data: log the length only.
+        logger.warning("Received error from transmitter - \(data.count) bytes")
     }
 }

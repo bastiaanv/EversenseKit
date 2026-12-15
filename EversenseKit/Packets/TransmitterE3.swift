@@ -31,13 +31,11 @@ extension EversenseE3 {
             for index in range.from ... range.to {
                 let pageResponse: GetGlucoseLogResponse = try peripheralManager.write(GetGlucoseLogPacket(index: index))
                 if pageResponse.glucoseInMgDl >= maxGlucose {
-                    let message =
-                        "Received invalid Glucose data - value: \(pageResponse.glucoseInMgDl) mg/dl, timestamp sample: \(pageResponse.datetime)"
-                    logger.warning(message)
+                    // Health values stay out of logs; the timestamp pins the bad sample.
+                    logger.warning("Received invalid Glucose data - timestamp sample: \(pageResponse.datetime)")
                     continue
                 }
 
-                logger.debug("Datetime: \(pageResponse.datetime), Glucose: \(pageResponse.glucoseInMgDl) mg/dl")
                 glucoseHistory.append(pageResponse)
             }
 
@@ -73,9 +71,7 @@ extension EversenseE3 {
             let glucoseData: GetCurrentGlucoseResponse = try peripheralManager.write(GetCurrentGlucosePacket())
 
             guard glucoseData.glucoseInMgDl < maxGlucose else {
-                let message =
-                    "Received invalid Glucose data - value: \(glucoseData.glucoseInMgDl) mg/dl, timestamp sample: \(glucoseData.datetime)"
-                logger.error(message)
+                logger.error("Received invalid Glucose data - timestamp sample: \(glucoseData.datetime)")
                 return nil
             }
 
@@ -358,23 +354,24 @@ extension EversenseE3 {
 
     static func handleError(data: Data) {
         guard data.count >= 4 else {
-            logger.error("Invalid error response length - length: \(data.count), data: \(data.hexString())")
+            logger.error("Invalid error response length - length: \(data.count)")
             return
         }
 
         let code = (UInt16(data[3]) << 8) | UInt16(data[2])
         guard let error = CommandError(rawValue: code) else {
-            logger.error("Received unknown error - code: \(code), data: \(data.hexString())")
+            logger.error("Received unknown error - code: \(code), length: \(data.count)")
             return
         }
 
         // TODO: Emit error
-        logger.warning("Received error from transmitter - error: \(error), data: \(data.hexString())")
+        logger.warning("Received error from transmitter - error: \(error)")
     }
 
     static func calibrateSensors(cgmManager: EversenseCGMManager, glucoseInMgDl: UInt16, timestamp: Date) throws {
         do {
-            logger.info("Sending SetBloodGlucosePointPacket - glucose: \(glucoseInMgDl)mg/dl, timestamp: \(timestamp)")
+            // The calibration glucose value is health data: log the timestamp only.
+            logger.info("Sending SetBloodGlucosePointPacket - timestamp: \(timestamp)")
 
             let _: SetBloodGlucosePointResponse = try cgmManager.bluetoothManager
                 .write(SetBloodGlucosePointPacket(glucoseInMgDl: glucoseInMgDl, timestamp: timestamp), timeout: .seconds(15))

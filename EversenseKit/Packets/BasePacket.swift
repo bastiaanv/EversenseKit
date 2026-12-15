@@ -252,7 +252,8 @@ extension BasePacket {
     func checkPacket(data: Data, doChecksum: Bool) -> Bool {
         // Minlength of a packet is 2
         guard data.count >= 2 else {
-            logger.error("Response is too short - data: \(data.hexString())")
+            // Response payloads can contain health data: log the length only.
+            logger.error("Response is too short - \(data.count) bytes")
             return false
         }
 
@@ -276,7 +277,7 @@ extension BasePacket {
         // The checksum covers everything before the trailing two bytes; a bare
         // two-byte packet carries no payload and must never pass verification.
         guard data.count >= 3 else {
-            logger.error("Response too short for checksum - data: \(data.hexString())")
+            logger.error("Response too short for checksum - \(data.count) bytes")
             return false
         }
 

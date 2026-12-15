@@ -21,13 +21,11 @@ enum KeyVaultApi {
         request.allHTTPHeaderFields = ["Authorization": "Bearer \(accessToken)"]
 
         let (data, response) = try await URLSession.shared.data(for: request)
-        logger
-            .info(
-                "Received response from KeyVault: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
-            )
+        // The body carries the fleet secret: log the status only.
+        logger.info("Received response from KeyVault GetTxFleetSecret: \((response as? HTTPURLResponse)?.statusCode ?? -1)")
         guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-            logger.error("Got invalid response from KeyVault")
-            throw NSError(domain: message, code: -1)
+            logger.error("Got invalid response from KeyVault GetTxFleetSecret")
+            throw NSError(domain: "GetTxFleetSecret failed", code: -1)
         }
 
         return try JSONDecoder().decode(SecureKeyResponse.self, from: data)
@@ -55,7 +53,8 @@ enum KeyVaultApi {
             return nil
         }
 
-        logger.debug("Sending request to: \(cgmManager.state.apiZone.keyVaultUrl)/GetTxCertificate?\(message)")
+        // The query carries the transmitter serial and nonce: log the endpoint only.
+        logger.debug("Sending request to KeyVault GetTxCertificate")
         do {
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
@@ -63,14 +62,14 @@ enum KeyVaultApi {
 
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-                logger
-                    .error(
-                        "Got invalid response from KeyVault: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
-                    )
+                logger.error(
+                    "Got invalid response from KeyVault GetTxCertificate: \((response as? HTTPURLResponse)?.statusCode ?? -1)"
+                )
                 return nil
             }
 
-            logger.info("Fleet secret: \(String(data: data, encoding: .utf8) ?? "No data")")
+            // The body carries the fleet secret certificate: log the status only.
+            logger.info("Received response from KeyVault GetTxCertificate: \((response as? HTTPURLResponse)?.statusCode ?? -1)")
             return try JSONDecoder().decode(SecureKeyResponse.self, from: data)
         } catch {
             logger.error("Failed to do request: \(error.localizedDescription)")

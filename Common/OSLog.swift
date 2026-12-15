@@ -29,6 +29,48 @@ class EversenseLogger {
         logger = Logger(subsystem: "org.nightscout.EversenseKit", category: category)
     }
 
+    // MARK: - Test seam
+
+    /// Captures emitted messages so tests can assert that redacted log output
+    /// contains no secrets. Inert unless `isCapturing` is enabled; only tests
+    /// enable it, and captured entries are dropped when capture is turned off.
+    private static let captureLock = NSLock()
+    private static var _isCapturing = false
+    private static var _capturedMessages: [String] = []
+
+    static var isCapturing: Bool {
+        get {
+            captureLock.lock()
+            defer { captureLock.unlock() }
+            return _isCapturing
+        }
+        set {
+            captureLock.lock()
+            defer { captureLock.unlock() }
+            _isCapturing = newValue
+            if !newValue {
+                _capturedMessages = []
+            }
+        }
+    }
+
+    static var capturedMessages: [String] {
+        captureLock.lock()
+        defer { captureLock.unlock() }
+        return _capturedMessages
+    }
+
+    private static func capture(_ message: String) {
+        captureLock.lock()
+        defer { captureLock.unlock() }
+        guard _isCapturing else {
+            return
+        }
+        _capturedMessages.append(message)
+    }
+
+    // MARK: - Logging
+
     public func debug(
         _ msg: String,
         file: String = #file,
@@ -37,7 +79,11 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        logger.debug("\(message, privacy: .public)")
+        // Messages carry dynamic, potentially sensitive content: keep them out
+        // of unified-logging collection unless a device user explicitly allows
+        // private data.
+        logger.debug("\(message, privacy: .private)")
+        Self.capture(message)
         writeToFile(message, .debug)
         writeToCgmManager(message, .debug, type: type)
     }
@@ -50,7 +96,8 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        logger.info("\(message, privacy: .public)")
+        logger.info("\(message, privacy: .private)")
+        Self.capture(message)
         writeToFile(message, .info)
         writeToCgmManager(message, .info, type: type)
     }
@@ -63,7 +110,8 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        logger.warning("\(message, privacy: .public)")
+        logger.warning("\(message, privacy: .private)")
+        Self.capture(message)
         writeToFile(message, .notice)
         writeToCgmManager(message, .notice, type: type)
     }
@@ -76,7 +124,8 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        logger.error("\(message, privacy: .public)")
+        logger.error("\(message, privacy: .private)")
+        Self.capture(message)
         writeToFile(message, .error)
         writeToCgmManager(message, .error, type: type)
     }
@@ -142,8 +191,12 @@ private final class EversenseLogWriter {
     private var fileCreatedAt: Date?
 
     private init() {
-        let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        logDir = documentsDirectory.appendingPathComponent("eversense")
+        // Logs live in Caches, not Documents: the Caches directory is excluded
+        // from device backups, so the plaintext log file is not exposed to
+        // backup extraction. The system may purge it under storage pressure;
+        // that is acceptable for diagnostics.
+        let cachesDirectory = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        logDir = cachesDirectory.appendingPathComponent("eversense")
         logFile = logDir.appendingPathComponent("eversense_log.txt")
         logFilePrev = logDir.appendingPathComponent("eversense_log_prev.txt")
 

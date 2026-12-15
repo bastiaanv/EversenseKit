@@ -381,8 +381,8 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
             "",
             "— Connection —",
             "connectionStatus: \(connectionStatus)",
-            "bleNameString: \(bleNameString ?? "nil")",
-            "peripheralIdentifier: \(peripheralIdentifier?.uuidString ?? "nil")",
+            "bleNameString: \(Self.redactedIdentifier(bleNameString))",
+            "peripheralIdentifier: \(Self.redactedIdentifier(peripheralIdentifier?.uuidString))",
             "isOnboarded: \(isOnboarded)",
             "isSyncing: \(isSyncing)",
             "lastSynced: \(lastSynced?.description ?? "nil")",
@@ -433,12 +433,42 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
             "rateRisingThreshold: \(rateRisingThreshold)",
             "",
             "— Glucose —",
-            "recentGlucoseInMgDl: \(recentGlucoseInMgDl.map(String.init) ?? "nil")",
+            "recentGlucoseInMgDl: \(Self.redactedGlucose(recentGlucoseInMgDl))",
             "recentGlucoseDateTime: \(recentGlucoseDateTime?.description ?? "nil")",
             "recentGlucoseTrend: \(recentGlucoseTrend)",
             "",
             "— Active Alarms —",
-            "activeAlarms: \(activeAlarms)"
+            // Codes only: the default struct description would include each
+            // alarm's glucose value.
+            "activeAlarms: \(activeAlarms.map { String($0.code.rawValue) }.joined(separator: ", "))"
         ].joined(separator: "\n")
+    }
+
+    /// Identifiers are redacted to their last four characters: enough to
+    /// correlate a report with device-side logs without exposing the full
+    /// identifier.
+    private static func redactedIdentifier(_ value: String?) -> String {
+        guard let value, !value.isEmpty else {
+            return "nil"
+        }
+
+        return String(value.suffix(4))
+    }
+
+    /// Glucose readings are health data: they are bucketed instead of logged
+    /// verbatim. Buckets follow the device's default low/high alarm thresholds.
+    private static func redactedGlucose(_ value: UInt16?) -> String {
+        guard let value else {
+            return "nil"
+        }
+
+        switch value {
+        case ..<40:
+            return "low (<40)"
+        case 40 ..< 200:
+            return "normal (40..<200)"
+        default:
+            return "high (>=200)"
+        }
     }
 }
