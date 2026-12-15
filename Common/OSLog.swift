@@ -29,11 +29,7 @@ class EversenseLogger {
         logger = Logger(subsystem: "org.nightscout.EversenseKit", category: category)
     }
 
-    // MARK: - Test seam
-
-    /// Captures emitted messages so tests can assert that redacted log output
-    /// contains no secrets. Inert unless `isCapturing` is enabled; only tests
-    /// enable it, and captured entries are dropped when capture is turned off.
+    /// Test seam: inert unless `isCapturing` is enabled; disabling capture drops the captured entries.
     private static let captureLock = NSLock()
     private static var _isCapturing = false
     private static var _capturedMessages: [String] = []
@@ -69,8 +65,6 @@ class EversenseLogger {
         _capturedMessages.append(message)
     }
 
-    // MARK: - Logging
-
     public func debug(
         _ msg: String,
         file: String = #file,
@@ -79,9 +73,7 @@ class EversenseLogger {
         type: DeviceLogEntryType = .delegate
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
-        // Messages carry dynamic, potentially sensitive content: keep them out
-        // of unified-logging collection unless a device user explicitly allows
-        // private data.
+        // Dynamic content is potentially sensitive: `.private` keeps it out of unified-logging collection unless the user allows private data.
         logger.debug("\(message, privacy: .private)")
         Self.capture(message)
         writeToFile(message, .debug)
@@ -191,10 +183,7 @@ private final class EversenseLogWriter {
     private var fileCreatedAt: Date?
 
     private init() {
-        // Logs live in Caches, not Documents: the Caches directory is excluded
-        // from device backups, so the plaintext log file is not exposed to
-        // backup extraction. The system may purge it under storage pressure;
-        // that is acceptable for diagnostics.
+        // Caches is excluded from device backups, so the plaintext log file is not backup-exposed; system purging under storage pressure is acceptable for diagnostics.
         let cachesDirectory = fileManager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         logDir = cachesDirectory.appendingPathComponent("eversense")
         logFile = logDir.appendingPathComponent("eversense_log.txt")

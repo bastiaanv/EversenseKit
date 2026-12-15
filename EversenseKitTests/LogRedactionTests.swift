@@ -2,15 +2,11 @@
 import Foundation
 import Testing
 
-/// Guards the log-redaction contract: secrets (tokens, keys, certificates),
-/// identifiers and glucose values must not reach emitted log entries, and the
-/// plaintext log file must not live in the backup-exposed Documents directory.
-///
-/// Serialized: the tests toggle the process-wide capture seam and write to the
-/// shared log file.
+/// Guards the log-redaction contract: secrets, identifiers and glucose values must not reach emitted
+/// log entries, and the plaintext log file must not live in the backup-exposed Documents directory.
+/// Serialized: the tests toggle the process-wide capture seam and write to the shared log file.
 @Suite(.serialized)
 struct LogRedactionTests {
-    // Distinctive sentinels: none may appear in any log output.
     private let username = "redaction-test-user@example.com"
     private let password = "RedactionTestP@ssw0rd-SENTINEL"
     private let accessToken = "SENTINEL-accessToken-9f3a"
@@ -35,7 +31,6 @@ struct LogRedactionTests {
     @Test func stateDebugDescriptionRedactsSecretsAndHealthData() {
         let description = stateWithSecrets().debugDescription
 
-        // Secrets and key material: never present.
         for secret in [username, password, accessToken, certificate, "deadbeef", peripheralIdentifier, bleName] {
             #expect(!description.contains(secret), "debugDescription leaked \(secret)")
         }

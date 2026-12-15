@@ -438,15 +438,12 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
             "recentGlucoseTrend: \(recentGlucoseTrend)",
             "",
             "— Active Alarms —",
-            // Codes only: the default struct description would include each
-            // alarm's glucose value.
+            // Codes only: the default struct description would include each alarm's glucose value.
             "activeAlarms: \(activeAlarms.map { String($0.code.rawValue) }.joined(separator: ", "))"
         ].joined(separator: "\n")
     }
 
-    /// Identifiers are redacted to their last four characters: enough to
-    /// correlate a report with device-side logs without exposing the full
-    /// identifier.
+    /// Identifiers are redacted to their last four characters: enough to correlate a report with device-side logs without exposing the full identifier.
     private static func redactedIdentifier(_ value: String?) -> String {
         guard let value, !value.isEmpty else {
             return "nil"
@@ -455,8 +452,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         return String(value.suffix(4))
     }
 
-    /// Glucose readings are health data: they are bucketed instead of logged
-    /// verbatim. Buckets follow the device's default low/high alarm thresholds.
+    /// Glucose readings are health data: bucketed instead of logged verbatim, using the device's default low/high alarm thresholds.
     private static func redactedGlucose(_ value: UInt16?) -> String {
         guard let value else {
             return "nil"

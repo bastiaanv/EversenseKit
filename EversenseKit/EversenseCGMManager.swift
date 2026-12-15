@@ -480,8 +480,7 @@ extension KeychainManager {
             let credentials = try getGenericPasswordForServiceAsData(Self.ServiceKey)
             return try JSONDecoder().decode(Credentials.self, from: credentials)
         } catch {
-            // Route through the logger (os_log `.private`) instead of `print`, and
-            // log only the error domain/code — never the credential payload.
+            // Route through the logger instead of `print`, and log only the error domain/code — never the credential payload.
             let nsError = error as NSError
             Self.logger.error("Failed to fetch credentials - domain: \(nsError.domain), code: \(nsError.code)")
             return nil

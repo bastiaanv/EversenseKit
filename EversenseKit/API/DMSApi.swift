@@ -753,8 +753,7 @@ enum DMSApi {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode < 400 else {
-            // Bodies can carry follower emails/names or health data: log the
-            // endpoint and status only.
+            // Bodies can carry follower emails/names or health data: log the endpoint and status only.
             logger.error("Got invalid response from \(url.lastPathComponent): \((response as? HTTPURLResponse)?.statusCode ?? -1)")
             throw URLError(.badServerResponse)
         }
@@ -775,8 +774,7 @@ enum DMSApi {
 
             let (_, response) = try await URLSession.shared.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode < 400 else {
-                // Bodies can carry follower emails/names: log the context and
-                // status only.
+                // Bodies can carry follower emails/names: log the context and status only.
                 logger.error(
                     "Got invalid response from \(errorContext): \((response as? HTTPURLResponse)?.statusCode ?? -1)"
                 )

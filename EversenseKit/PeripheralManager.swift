@@ -145,8 +145,7 @@ class PeripheralManager: NSObject {
             let deadline = DispatchTime.now().advanced(by: .milliseconds(Int((timeout * 1000).rounded())))
 
             if cgmManager.state.security == .none {
-                // Request payloads can contain auth material and health data:
-                // log the packet type and length only.
+                // Request payloads can contain auth material and health data: log the packet type and length only.
                 logger.debug("[RAW] Writing \(type(of: packet)) - \(data.count) bytes", type: .send)
                 peripheral.writeValue(data, for: characteristic, type: .withoutResponse)
             } else {
@@ -387,8 +386,7 @@ extension PeripheralManager: CBPeripheralDelegate {
             }
         }
 
-        // Received payloads can contain auth material and health data: log the
-        // length only.
+        // Received payloads can contain auth material and health data: log the length only.
         logger.debug("Received payload - \(actualData.count) bytes", type: .receive)
         framingState.reset()
 
