@@ -588,9 +588,7 @@ extension PeripheralManager {
 // Eversense 365 specific auth flow
 extension PeripheralManager {
     private func authFlowV2() async {
-        // One credential snapshot for the flow: the keychain item wins per
-        // field, plaintext state fills gaps while a failed migration has not
-        // been retried.
+        // One credential snapshot for the flow: the keychain item wins per field, plaintext state fills gaps while a failed migration has not been retried.
         var credentials = cgmManager.storedCredentials ?? Credentials()
 
         if credentials.publicKeyV2 == nil || credentials.privateKeyV2 == nil || credentials.clientIdV2 == nil {

@@ -241,9 +241,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         value["recentGlucoseTrend"] = recentGlucoseTrend.rawValue
         value["security"] = security.rawValue
         value["apiZone"] = apiZone.rawValue
-        // Credential keys: only written while the migration window still holds
-        // plaintext (see the property comments below). A successful migration
-        // clears them, so steady-state persistence carries no credentials.
+        // Credential keys: only written while the migration window still holds plaintext; a successful migration clears them.
         value["username"] = username
         value["password"] = password
         value["accessToken"] = accessToken
@@ -358,11 +356,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
     public var security: SecurityType = .none
     public var apiZone: EversenseApiZone
 
-    // Credentials: the keychain is the store of record. These properties only
-    // carry values during the keychain migration window — plaintext persisted
-    // by older versions, or a migration whose keychain write failed and must
-    // stay retryable. A successful migration clears them, so steady-state
-    // persistence carries no credentials.
+    // Credentials: the keychain is the store of record. These properties only carry values during the migration window (plaintext persisted by older versions, or a migration whose keychain write failed and must stay retryable); a successful migration clears them.
     public var username: String?
     public var password: String?
     public var accessToken: String?
@@ -483,9 +477,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
 }
 
 extension EversenseCGMState {
-    /// Plaintext credentials still held in state — only during the keychain
-    /// migration window (plaintext persisted by older versions, or a
-    /// migration whose keychain write failed). `nil` in steady state.
+    /// Plaintext credentials still held in state — only during the keychain migration window (plaintext persisted by older versions, or a migration whose keychain write failed). `nil` in steady state.
     var plaintextCredentials: Credentials? {
         let credentials = Credentials(
             username: username,

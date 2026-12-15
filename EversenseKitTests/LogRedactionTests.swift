@@ -32,8 +32,7 @@ struct LogRedactionTests {
         ])
     }
 
-    /// Credential store whose writes always fail, standing in for a keychain
-    /// the test runner cannot reach.
+    /// Credential store whose writes always fail, standing in for a keychain the test runner cannot reach.
     private struct FailingCredentialStore: EversenseCredentialStoring {
         struct WriteFailure: Error {}
 

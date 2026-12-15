@@ -3,16 +3,9 @@ import Foundation
 import LoopKit
 import Testing
 
-/// Covers the credentials-keychain contract (issue #85): plaintext state
-/// credentials migrate to the keychain store of record, a failed migration
-/// keeps them retryable in state, and reads go keychain-first with the
-/// plaintext state as migration fallback.
+/// Covers the credentials-keychain contract: plaintext state credentials migrate to the keychain store of record, a failed migration keeps them retryable in state, and reads go keychain-first with the plaintext state as migration fallback.
 ///
-/// The simulator keychain returns -34018 for the test runner (probed in #99),
-/// so credential persistence is exercised through the injectable store and
-/// operation seams. The migration and read paths are tested through their
-/// static forms: constructing a live manager asserts outside an app process,
-/// because `BluetoothManager` creates a `CBCentralManager`.
+/// The simulator keychain returns -34018 for the test runner, so credential persistence is exercised through the injectable store and operation seams. The migration and read paths are tested through their static forms: constructing a live manager asserts outside an app process, because `BluetoothManager` creates a `CBCentralManager`.
 struct CredentialKeychainTests {
     private let expiration = Date(timeIntervalSinceNow: 3600)
     private let keyMaterial = Data([0x01, 0x02, 0x03])
@@ -57,15 +50,12 @@ struct CredentialKeychainTests {
         ]
     }
 
-    // MARK: - Migration
-
     @Test func migrationMovesPlaintextCredentialsToKeychain() throws {
         let store = FakeCredentialStore()
         let state = EversenseCGMState(rawValue: plaintextRawState())
 
         let migrated = EversenseCGMManager.migratePlaintextCredentials(from: state, keychain: store)
 
-        // The keychain seam captured the write.
         let stored = try #require(store.stored)
         #expect(stored.username == "user@example.com")
         #expect(stored.password == "plaintext-password-sentinel")
@@ -76,7 +66,6 @@ struct CredentialKeychainTests {
         #expect(stored.clientIdV2 == keyMaterial)
         #expect(stored.certificateV2 == "plaintext-certificate-sentinel")
 
-        // The re-saved state carries no credentials.
         #expect(migrated.plaintextCredentials == nil)
         for key in credentialKeys {
             #expect(migrated.rawValue[key] == nil, "rawValue still persists \(key)")
@@ -84,8 +73,7 @@ struct CredentialKeychainTests {
     }
 
     @Test func migrationKeepsExistingKeychainValuesPerField() throws {
-        // A keychain item written after an earlier partial migration wins per
-        // field; the plaintext state only fills the gaps.
+        // A keychain item written after an earlier partial migration wins per field; the plaintext state only fills the gaps.
         let store = FakeCredentialStore()
         store.stored = Credentials(username: "keychain-user", password: "keychain-password")
         let state = EversenseCGMState(rawValue: plaintextRawState())
@@ -108,15 +96,13 @@ struct CredentialKeychainTests {
 
         let migrated = EversenseCGMManager.migratePlaintextCredentials(from: state, keychain: store)
 
-        // Credentials are retained in state so the next launch can retry...
+        // Credentials are retained in state and persisted so the next launch can retry.
         #expect(migrated.plaintextCredentials?.password == "plaintext-password-sentinel")
         #expect(migrated.plaintextCredentials?.accessToken == "plaintext-token-sentinel")
         #expect(migrated.plaintextCredentials?.privateKeyV2 == keyMaterial)
-        // ...and they stay in the persisted state.
         for key in credentialKeys {
             #expect(migrated.rawValue[key] != nil, "rawValue lost \(key) after a failed migration")
         }
-        // Nothing was stored.
         #expect(store.stored == nil)
     }
 
@@ -129,8 +115,6 @@ struct CredentialKeychainTests {
         #expect(store.setCalls.isEmpty)
         #expect(migrated.plaintextCredentials == nil)
     }
-
-    // MARK: - Read path
 
     @Test func storedCredentialsRoundTripAndDeleteClearsThem() throws {
         let store = FakeCredentialStore()
@@ -157,15 +141,12 @@ struct CredentialKeychainTests {
         let store = FakeCredentialStore()
         let state = EversenseCGMState(rawValue: plaintextRawState())
 
-        // Migration has not moved the plaintext yet: the state still serves
-        // the read path.
+        // Migration has not moved the plaintext yet: the state still serves the read path.
         let credentials = try #require(EversenseCGMManager.storedCredentials(state: state, keychain: store))
         #expect(credentials.username == "user@example.com")
         #expect(credentials.accessToken == "plaintext-token-sentinel")
         #expect(credentials.privateKeyV2 == keyMaterial)
     }
-
-    // MARK: - KeychainManager merge seam
 
     @Test func updateCredentialsMergesIntoTheStoredItem() throws {
         let keychain = KeychainManager()
@@ -178,7 +159,6 @@ struct CredentialKeychainTests {
         )
 
         let merged = try #require(storage.flatMap { try? JSONDecoder().decode(Credentials.self, from: $0) })
-        // Untouched fields survive the merge.
         #expect(merged.username == "u")
         #expect(merged.password == "p")
         #expect(merged.accessToken == "fresh-token")
@@ -201,8 +181,7 @@ struct CredentialKeychainTests {
 
     @Test func updateCredentialsReplacesAnUnreadableItem() throws {
         let keychain = KeychainManager()
-        // A corrupted item is worthless: the update replaces it instead of
-        // blocking every future write.
+        // A corrupted item is worthless: the update replaces it instead of blocking every future write.
         var storage: Data? = Data("corrupted".utf8)
 
         try keychain.updateEversenseCredentials(
@@ -232,8 +211,6 @@ struct CredentialKeychainTests {
             Issue.record("Unexpected error: \(error)")
         }
     }
-
-    // MARK: - State serialization
 
     @Test func migratedStateStillRoundTripsThroughThePropertyList() throws {
         var raw = plaintextRawState()

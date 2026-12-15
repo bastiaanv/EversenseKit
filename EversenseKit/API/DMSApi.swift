@@ -920,9 +920,7 @@ enum DMSApi {
                     stored.accessTokenExpiration = expiration
                 }
             } catch {
-                // The fresh token is still valid for this request; only the
-                // cache write failed, and the next request will refresh again.
-                // Log domain/code only — never the token.
+                // The fresh token is still valid for this request; only the cache write failed. Log domain/code only — never the token.
                 let nsError = error as NSError
                 logger.error("Failed to cache refreshed token - domain: \(nsError.domain), code: \(nsError.code)")
             }

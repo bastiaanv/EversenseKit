@@ -113,9 +113,7 @@ class DMSSettingsViewModel: ObservableObject {
 
     func save() {
         do {
-            // Merge-write: the new account credentials replace the stored ones
-            // and the cached token is invalidated; the device key pair and
-            // certificate survive a settings save.
+            // Merge-write: the new account credentials replace the stored ones and the cached token is invalidated; the device key pair and certificate survive a settings save.
             try cgmManager.keychain.updateEversenseCredentials { stored in
                 stored.username = username
                 stored.password = password
