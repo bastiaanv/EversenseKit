@@ -27,6 +27,11 @@ public class EversenseCGMManager: CGMManager {
     internal let keychain = KeychainManager()
 
     private var _state: EversenseCGMState
+    /// Project-wide lock order (everything nests into `stateLock`, never
+    /// reversed): `dmsQueue` → `stateLock`, `BluetoothManager.stateLock` →
+    /// `stateLock`, `DMSApi.tokenRefreshLock` → `stateLock`. `stateLock` itself
+    /// is never held while calling observers, delegates, BLE or the DMS queue:
+    /// snapshots are taken under the lock and used after it is released.
     private let stateLock = NSRecursiveLock()
 
     public var state: EversenseCGMState {
@@ -44,8 +49,12 @@ public class EversenseCGMManager: CGMManager {
 
     public func updateState(_ body: (inout EversenseCGMState) -> Void) {
         stateLock.lock()
-        defer { stateLock.unlock() }
         body(&_state)
+        stateLock.unlock()
+
+        // Observers and delegates are notified outside the lock: they may call
+        // back into this manager or wait on other queues, and holding `stateLock`
+        // across their callbacks would deadlock.
         notifyStateDidChange()
     }
 
@@ -117,6 +126,8 @@ public class EversenseCGMManager: CGMManager {
 
     let delegate = WeakSynchronizedDelegate<CGMManagerDelegate>()
     private let stateObservers = WeakSynchronizedSet<StateObserver>()
+    /// DMS work queue. Lock order: `dmsQueue` → `stateLock` (blocks on this
+    /// queue may take the state lock; never the reverse).
     let dmsQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.dmsQueue")
     /// Serializes all CGM BLE operations so two heartbeats can never run at the same time.
     private let operationQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.operationQueue")

@@ -786,14 +786,83 @@ enum DMSApi {
         }
     }
 
-    private static func getAccessToken(cgmManager: EversenseCGMManager) async -> String? {
-        let accessToken = cgmManager.state.accessToken
-        let expiration = cgmManager.state.accessTokenExpiration
+    /// Single-flight gate for the DMS token refresh: concurrent callers share one
+    /// login task instead of each firing a refresh (which caused 401 storms).
+    /// Lock order: `tokenRefreshLock` → `stateLock` (the cached-token re-check in
+    /// `beginTokenRefresh` reads state under the lock); never the reverse, and the
+    /// lock is never held across an await.
+    private static let tokenRefreshLock = NSLock()
+    private static var tokenRefreshTask: (id: UUID, task: Task<String?, Never>)?
 
-        if let accessToken, let expiration, expiration.timeIntervalSinceNow > 0 {
-            return accessToken
+    private struct TokenRefreshRegistration {
+        let id: UUID
+        let task: Task<String?, Never>
+    }
+
+    private static func getAccessToken(cgmManager: EversenseCGMManager) async -> String? {
+        if let token = validCachedToken(cgmManager: cgmManager) {
+            return token
         }
 
+        let (cachedToken, registration) = beginTokenRefresh(cgmManager: cgmManager)
+        guard let registration else {
+            return cachedToken
+        }
+
+        let result = await registration.task.value
+        finishTokenRefresh(registration)
+
+        return result
+    }
+
+    /// Registers (or joins) the single-flight refresh task. The lock work stays
+    /// in this synchronous helper so it is never held across an await.
+    private static func beginTokenRefresh(
+        cgmManager: EversenseCGMManager
+    ) -> (cachedToken: String?, registration: TokenRefreshRegistration?) {
+        tokenRefreshLock.lock()
+        defer { tokenRefreshLock.unlock() }
+
+        // Re-check under the lock: another caller may have refreshed meanwhile.
+        if let token = validCachedToken(cgmManager: cgmManager) {
+            return (token, nil)
+        }
+
+        if let existing = tokenRefreshTask {
+            // Join the in-flight refresh instead of starting a second one.
+            return (nil, TokenRefreshRegistration(id: existing.id, task: existing.task))
+        }
+
+        let id = UUID()
+        let task = Task<String?, Never> {
+            await Self.performTokenRefresh(cgmManager: cgmManager)
+        }
+        tokenRefreshTask = (id, task)
+
+        return (nil, TokenRefreshRegistration(id: id, task: task))
+    }
+
+    /// Clears the registry entry when this refresh is still the registered one.
+    private static func finishTokenRefresh(_ registration: TokenRefreshRegistration) {
+        tokenRefreshLock.lock()
+        if tokenRefreshTask?.id == registration.id {
+            tokenRefreshTask = nil
+        }
+        tokenRefreshLock.unlock()
+    }
+
+    private static func validCachedToken(cgmManager: EversenseCGMManager) -> String? {
+        guard let accessToken = cgmManager.state.accessToken,
+              let expiration = cgmManager.state.accessTokenExpiration,
+              expiration.timeIntervalSinceNow > 0
+        else {
+            return nil
+        }
+
+        return accessToken
+    }
+
+    private static func performTokenRefresh(cgmManager: EversenseCGMManager) async -> String? {
         guard let credentials = cgmManager.keychain.getEversenseCredentials() else {
             logger.error("User not logged in...")
             return nil
