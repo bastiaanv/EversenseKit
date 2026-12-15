@@ -68,13 +68,17 @@ class PeripheralManager: NSObject {
     private var packet: (any BasePacket)?
     private var writeQueue: EversenseKitDispatchGroup?
     private var writeResponse: AnyObject?
+    /// Failure of the pending write (transmitter NACK or invalid response),
+    /// thrown by `write` instead of surfacing as a timeout.
+    private var writeError: (any Error)?
     private var isCleaningUp = false
     private let writeSerialQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.peripheralWriteQueue")
 
-    /// Protects `packet`, `writeQueue`, `writeResponse`, `isCleaningUp`,
-    /// `requestCharacteristic`, `responseCharacteristic`, `isHandshaking`,
-    /// `_needsHandshake` and `_securityHandshakeCompleted`, which are touched
-    /// both by the thread performing the write and by the CoreBluetooth delegate.
+    /// Protects `packet`, `writeQueue`, `writeResponse`, `writeError`,
+    /// `isCleaningUp`, `requestCharacteristic`, `responseCharacteristic`,
+    /// `isHandshaking`, `_needsHandshake` and `_securityHandshakeCompleted`,
+    /// which are touched both by the thread performing the write and by the
+    /// CoreBluetooth delegate.
     private let writeLock = NSRecursiveLock()
 
     private let maxPacketSize: Int
@@ -100,6 +104,7 @@ class PeripheralManager: NSObject {
         let writeAction = writeQueue
         writeQueue = nil
         writeResponse = nil
+        writeError = nil
         packet = nil
         writeLock.unlock()
 
@@ -138,6 +143,7 @@ class PeripheralManager: NSObject {
             self.packet = packet
             writeQueue = writeQ
             writeResponse = nil
+            writeError = nil
             writeLock.unlock()
 
             // Absolute deadline: chunk pacing below cannot consume the caller's
@@ -169,9 +175,17 @@ class PeripheralManager: NSObject {
 
             writeLock.lock()
             writeQueue = nil
+            let writeFailure = writeError
             let response = writeResponse as? T
             writeResponse = nil
+            writeError = nil
             writeLock.unlock()
+
+            // A transmitter NACK or invalid response outranks the timeout: the
+            // caller must be able to tell a device failure from no response.
+            if let writeFailure {
+                throw writeFailure
+            }
 
             guard let response else {
                 throw NSError(domain: "Timeout has been hit...", code: 0, userInfo: nil)
@@ -473,13 +487,23 @@ extension PeripheralManager: CBPeripheralDelegate {
 
     // E3 (id 128) and 365 (id 255) error responses share the same shape; the ids are
     // exclusive to each family. Returns true when this packet was an error response.
-    private func handleErrorResponse(id: UInt8, handler: (Data) -> Void, data: Data) -> Bool {
+    private func handleErrorResponse(id: UInt8, handler: (Data) -> TransmitterError, data: Data) -> Bool {
         guard data[0] == id else {
             return false
         }
 
-        handler(data)
-        _ = signalPendingWrite()
+        let error = handler(data)
+
+        // Fail the pending write with the parsed error instead of letting it
+        // surface as a timeout; an unsolicited error is simply logged by the
+        // handler and dropped.
+        writeLock.lock()
+        writeError = error
+        let stream = writeQueue
+        writeQueue = nil
+        writeLock.unlock()
+
+        stream?.leave()
         return true
     }
 
@@ -502,6 +526,25 @@ extension PeripheralManager: CBPeripheralDelegate {
                     "Received invalid response, invalid response code or checksum failed - \(actualData.count) bytes",
                     type: .receive
                 )
+
+            // Fail the pending write with a typed error instead of letting it
+            // surface as a timeout — but only when the packet carries the
+            // pending request's response type (a bad response id or checksum).
+            // A packet of any other type is an unsolicited push: leave the
+            // write waiting for its real response, as before.
+            guard actualData.first == activePacket.responseType else {
+                return
+            }
+
+            writeLock.lock()
+            let stream = writeQueue
+            writeQueue = nil
+            if stream != nil {
+                writeError = TransmitterError.invalidResponse(receivedLength: actualData.count)
+            }
+            writeLock.unlock()
+
+            stream?.leave()
             return
         }
 
