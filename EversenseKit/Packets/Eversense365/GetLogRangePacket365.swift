@@ -42,7 +42,13 @@ extension Eversense365 {
         /// 00 00 00 00 -> From range
         /// 00 00 00 00 -> To range
         func parseResponse(data: Data) -> GetLogRangeResponse {
-            GetLogRangeResponse(
+            // Layout: 2-byte header, log type, from range (3..<7), to range (7..<11).
+            guard data.count >= 11 else {
+                logger.error("Log range response too short - count: \(data.count)")
+                return GetLogRangeResponse(rangeFrom: 0, rangeTo: 0)
+            }
+
+            return GetLogRangeResponse(
                 rangeFrom: UInt32(data.subdata(in: 3 ..< 7).toUInt64() ?? 0),
                 rangeTo: UInt32(data.subdata(in: 7 ..< 11).toUInt64() ?? 0)
             )

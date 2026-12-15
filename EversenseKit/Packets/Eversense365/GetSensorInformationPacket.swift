@@ -82,8 +82,23 @@ extension Eversense365 {
         /// 00 00 00 00 00 00 00 00 -> Operation start datetime
         /// 30 31 2E 30 30 2E 30 31 2E 30 32 00 00 00 00 00 -> Other firmware version
         func parseResponse(data: Data) -> Eversense365.GetSensorInformationResponse {
+            guard data.count >= Offset.SENSOR_ID_LEN_END else {
+                logger.error("Sensor information response too short - count: \(data.count)")
+                return Self.failedResponse
+            }
+
             let sensorIdLen = Int(data[Offset.SENSOR_ID_LEN_START])
             let doubleSensorIdLen = sensorIdLen * 2
+
+            // Every offset below shifts with the device-reported sensor ID length.
+            // Require the full shifted layout (and a parseable sensor ID slice)
+            // before reading any of it; offset semantics are unchanged.
+            guard sensorIdLen >= 2, data.count >= Offset.OTHER_FIRMWARE_VERSION_END + doubleSensorIdLen else {
+                logger.error(
+                    "Sensor information response too short for sensor ID length \(sensorIdLen) - count: \(data.count)"
+                )
+                return Self.failedResponse
+            }
 
             return GetSensorInformationResponse(
                 serialNumber: data
@@ -120,6 +135,22 @@ extension Eversense365 {
                 ) ?? 0
             )
         }
+
+        /// Empty result for a truncated/corrupted response; the caller treats the
+        /// defaults (protocol version 0, sensor ID length 0) as "unknown".
+        private static let failedResponse = GetSensorInformationResponse(
+            serialNumber: "",
+            transmitterName: "",
+            transmitterDatetime: Date.fromUnix2000(data: Data()),
+            insertionDate: Date.fromUnix2000(data: Data()),
+            mmaFeatures: 0,
+            batteryLevel: 0,
+            version: "",
+            extVersion: "",
+            sensorIdLength: 0,
+            sensorId: Data(),
+            communicationProtocolVersion: 0
+        )
 
         enum Offset {
             static let SERIAL_NUMBER_START = 2

@@ -209,6 +209,11 @@ class CryptoUtil {
         }
 
         do {
+            guard decryptedData.count >= 64 else {
+                logger.error("Decrypted fleet key too short for a public key - count: \(decryptedData.count)")
+                return nil
+            }
+
             let publicKeyData = Data(decryptedData[0 ..< 64])
             return try P256.KeyAgreement.PublicKey(rawRepresentation: publicKeyData)
         } catch {

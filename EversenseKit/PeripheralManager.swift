@@ -64,7 +64,7 @@ class PeripheralManager: NSObject {
     private var isHandshaking = false
     private var responseCharacteristic: CBCharacteristic?
 
-    private var buffer = Data([])
+    private var framingState = PacketFraming.State()
     private var packet: (any BasePacket)?
     private var writeQueue: EversenseKitDispatchGroup?
     private var writeResponse: AnyObject?
@@ -362,15 +362,15 @@ extension PeripheralManager: CBPeripheralDelegate {
         }
 
         let isE3 = cgmManager.state.security == .none
-        guard PacketFraming.appendReceivedChunk(data, to: &buffer, isE3: isE3) else {
+        guard PacketFraming.appendReceivedChunk(data, to: &framingState, isE3: isE3) else {
             return
         }
-        var actualData = Data(buffer)
+        var actualData = Data(framingState.payload)
 
         if !isE3, needsHandshake {
             // The transmitter is pushing to a link whose handshake failed; retry it now
             logger.info("Received data on an unauthenticated link, retrying handshake", type: .receive)
-            buffer = Data()
+            framingState.reset()
             runHandshakeV2()
             return
         }
@@ -380,13 +380,13 @@ extension PeripheralManager: CBPeripheralDelegate {
             actualData = cryptoUtil.decrypt(data: actualData)
             guard !actualData.isEmpty else {
                 logger.error("Failed to decrypt payload", type: .receive)
-                buffer = Data()
+                framingState.reset()
                 return
             }
         }
 
         logger.debug("Decrypted payload: \(actualData.hexString())", type: .receive)
-        buffer = Data()
+        framingState.reset()
 
         if handleKeepAlive(actualData) {
             return
