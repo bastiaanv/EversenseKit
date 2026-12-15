@@ -115,8 +115,7 @@ class DMSSettingsViewModel: ObservableObject {
         do {
             try cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
         } catch {
-            // Surface the failure: the settings below would otherwise persist
-            // while the credentials never made it into the keychain.
+            // Surface the failure: the settings below would otherwise persist while the credentials never made it into the keychain.
             self.error = "Failed to save credentials: \(error.localizedDescription)"
             return
         }

@@ -146,8 +146,7 @@ class TransmitterSettingsViewModel: ObservableObject {
                         self.error = ""
                     }
                 } catch {
-                    // Surface the failure: the settings write may have only
-                    // partially landed, so a silent success would be a lie.
+                    // Surface the failure: the settings write may have only partially landed, so a silent success would be a lie.
                     DispatchQueue.main.async {
                         self.loading = false
                         self.error = error.localizedDescription

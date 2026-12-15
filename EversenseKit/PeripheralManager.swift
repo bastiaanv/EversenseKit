@@ -68,8 +68,7 @@ class PeripheralManager: NSObject {
     private var packet: (any BasePacket)?
     private var writeQueue: EversenseKitDispatchGroup?
     private var writeResponse: AnyObject?
-    /// Failure of the pending write (transmitter NACK or invalid response),
-    /// thrown by `write` instead of surfacing as a timeout.
+    /// Failure of the pending write (transmitter NACK or invalid response), thrown by `write` instead of surfacing as a timeout.
     private var writeError: (any Error)?
     private var isCleaningUp = false
     private let writeSerialQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.peripheralWriteQueue")
@@ -181,8 +180,7 @@ class PeripheralManager: NSObject {
             writeError = nil
             writeLock.unlock()
 
-            // A transmitter NACK or invalid response outranks the timeout: the
-            // caller must be able to tell a device failure from no response.
+            // A transmitter NACK or invalid response outranks the timeout: the caller must be able to tell a device failure from no response.
             if let writeFailure {
                 throw writeFailure
             }
@@ -494,9 +492,7 @@ extension PeripheralManager: CBPeripheralDelegate {
 
         let error = handler(data)
 
-        // Fail the pending write with the parsed error instead of letting it
-        // surface as a timeout; an unsolicited error is simply logged by the
-        // handler and dropped.
+        // Fail the pending write with the parsed error instead of letting it surface as a timeout; an unsolicited error is simply logged by the handler and dropped.
         writeLock.lock()
         writeError = error
         let stream = writeQueue
@@ -527,11 +523,7 @@ extension PeripheralManager: CBPeripheralDelegate {
                     type: .receive
                 )
 
-            // Fail the pending write with a typed error instead of letting it
-            // surface as a timeout — but only when the packet carries the
-            // pending request's response type (a bad response id or checksum).
-            // A packet of any other type is an unsolicited push: leave the
-            // write waiting for its real response, as before.
+            // Fail the pending write with a typed error only when the packet carries the pending request's response type (a bad response id or checksum); a packet of any other type is an unsolicited push: leave the write waiting for its real response, as before.
             guard actualData.first == activePacket.responseType else {
                 return
             }

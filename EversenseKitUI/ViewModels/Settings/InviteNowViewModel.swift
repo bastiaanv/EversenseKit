@@ -36,8 +36,7 @@ class InviteNowViewModel: ObservableObject {
                 }
             } catch {
                 await MainActor.run {
-                    // Keep the sheet open and show why the invite failed
-                    // instead of dismissing as if it succeeded.
+                    // Keep the sheet open and show why the invite failed instead of dismissing as if it succeeded.
                     self.isLoading = false
                     self.error = error.localizedDescription
                 }

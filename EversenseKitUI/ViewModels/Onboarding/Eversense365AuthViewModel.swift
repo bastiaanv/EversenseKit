@@ -25,14 +25,12 @@ class Eversense365AuthViewModel: ObservableObject {
 
                 let response = try await AuthenticationApi.login(cgmManager: cgmManager, username: username, password: password)
 
-                // Validate before storing: a non-positive expires_in would put
-                // the token straight into the past.
+                // Validate before storing: a non-positive expires_in would put the token straight into the past.
                 guard let tokenExpiration = response.tokenExpiration else {
                     throw NSError(domain: "Auth response contained an invalid expires_in", code: -1)
                 }
 
-                // Throws on failure so a keychain write that didn't stick can't
-                // advance onboarding with missing credentials.
+                // Throws on failure so a keychain write that didn't stick can't advance onboarding with missing credentials.
                 try cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
                 cgmManager.updateState {
                     $0.accessToken = response.accessToken
