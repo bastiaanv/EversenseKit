@@ -786,11 +786,7 @@ enum DMSApi {
         }
     }
 
-    /// Single-flight gate for the DMS token refresh: concurrent callers share one
-    /// login task instead of each firing a refresh (which caused 401 storms).
-    /// Lock order: `tokenRefreshLock` → `stateLock` (the cached-token re-check in
-    /// `beginTokenRefresh` reads state under the lock); never the reverse, and the
-    /// lock is never held across an await.
+    /// Single-flight gate for the token refresh; lock order `tokenRefreshLock` → `stateLock`, never held across an await.
     private static let tokenRefreshLock = NSLock()
     private static var tokenRefreshTask: (id: UUID, task: Task<String?, Never>)?
 
@@ -815,8 +811,6 @@ enum DMSApi {
         return result
     }
 
-    /// Registers (or joins) the single-flight refresh task. The lock work stays
-    /// in this synchronous helper so it is never held across an await.
     private static func beginTokenRefresh(
         cgmManager: EversenseCGMManager
     ) -> (cachedToken: String?, registration: TokenRefreshRegistration?) {
@@ -829,7 +823,6 @@ enum DMSApi {
         }
 
         if let existing = tokenRefreshTask {
-            // Join the in-flight refresh instead of starting a second one.
             return (nil, TokenRefreshRegistration(id: existing.id, task: existing.task))
         }
 
@@ -842,7 +835,6 @@ enum DMSApi {
         return (nil, TokenRefreshRegistration(id: id, task: task))
     }
 
-    /// Clears the registry entry when this refresh is still the registered one.
     private static func finishTokenRefresh(_ registration: TokenRefreshRegistration) {
         tokenRefreshLock.lock()
         if tokenRefreshTask?.id == registration.id {

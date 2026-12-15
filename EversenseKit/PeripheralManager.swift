@@ -1,35 +1,22 @@
 import CoreBluetooth
 
-/// Owns one connected CBPeripheral: service discovery, the 365 handshake and
-/// request/response writes.
-///
-/// Queue discipline:
-/// - CoreBluetooth delegate callbacks arrive on the central's queue
-///   (`BluetoothManager.managerQueue`); `write` callers run on their own thread
-///   and are serialized by `writeSerialQueue`.
-/// - `packet`, `writeQueue`, `writeResponse`, `requestCharacteristic`,
-///   `isCleaningUp`, `needsHandshake`, `securityHandshakeCompleted` and
-///   `isHandshaking` are only touched while holding `writeLock` (a recursive
-///   lock). `connectCompletion` is guarded separately by `completionLock`.
-/// - `writeLock` is never held while waiting on a response or calling into
-///   `EversenseCGMManager`; snapshots are taken under the lock and used after.
+/// Owns one connected CBPeripheral: service discovery, the 365 handshake and request/response writes.
+/// `writeLock` (recursive) guards the mutable write state and is never held while waiting on a response
+/// or calling into `EversenseCGMManager`; `connectCompletion` is guarded separately by `completionLock`.
 class PeripheralManager: NSObject {
     private let logger = EversenseLogger(category: "PeripheralManager")
     let peripheral: CBPeripheral
     private let cgmManager: EversenseCGMManager
     private let cryptoUtil = CryptoUtil()
 
-    /// Guards `connectCompletion` and `connectCompleted`: the CoreBluetooth
-    /// delegate queue and the handshake Task can both end a connect, and only
-    /// the first outcome may fire the completion (exactly-once).
+    /// The delegate queue and the handshake Task can both end a connect; only the first outcome may fire the completion.
     private let completionLock = NSLock()
     private var connectCompletion: ((ConnectFailure?) -> Void)?
     private var connectCompleted = false
 
     private var _securityHandshakeCompleted = false
 
-    /// Set once the 365 auth flow has derived a session key; guarded by `writeLock`
-    /// because the handshake Task writes it and the delegate queue reads it.
+    /// Set once the 365 auth flow derived a session key; the handshake Task writes it and the delegate queue reads it under `writeLock`.
     private var securityHandshakeCompleted: Bool {
         get {
             writeLock.lock()
@@ -71,10 +58,8 @@ class PeripheralManager: NSObject {
     private var isCleaningUp = false
     private let writeSerialQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.peripheralWriteQueue")
 
-    /// Protects `packet`, `writeQueue`, `writeResponse`, `isCleaningUp`,
-    /// `requestCharacteristic`, `responseCharacteristic`, `isHandshaking`,
-    /// `_needsHandshake` and `_securityHandshakeCompleted`, which are touched
-    /// both by the thread performing the write and by the CoreBluetooth delegate.
+    /// Protects `packet`, `writeQueue`, `writeResponse` and `isCleaningUp`, which are
+    /// touched both by the thread performing the write and by the CoreBluetooth delegate.
     private let writeLock = NSRecursiveLock()
 
     private let maxPacketSize: Int
@@ -94,9 +79,7 @@ class PeripheralManager: NSObject {
     func cleanup() {
         writeLock.lock()
         isCleaningUp = true
-        // Drop the pending write so a late response cannot signal a group that
-        // was already left, and the identity of the left group is the one that
-        // was actually pending when cleanup ran.
+        // Drop the pending write so a late response cannot signal a group that was already left.
         let writeAction = writeQueue
         writeQueue = nil
         writeResponse = nil
@@ -120,7 +103,7 @@ class PeripheralManager: NSObject {
 
             let characteristic: CBCharacteristic
             writeLock.lock()
-            // cleanup() may have run while we were queued waiting for the serial queue
+            // cleanup() may have run while we were queued waiting for the queue
             guard !isCleaningUp else {
                 writeLock.unlock()
                 writeQ.leave()
@@ -140,8 +123,7 @@ class PeripheralManager: NSObject {
             writeResponse = nil
             writeLock.unlock()
 
-            // Absolute deadline: chunk pacing below cannot consume the caller's
-            // timeout budget, and the interval is not truncated to whole seconds.
+            // Absolute deadline: chunk pacing cannot consume the timeout budget, and whole-second truncation would shorten it.
             let deadline = DispatchTime.now().advanced(by: .milliseconds(Int((timeout * 1000).rounded())))
 
             if cgmManager.state.security == .none {
@@ -156,13 +138,11 @@ class PeripheralManager: NSObject {
                     logger.debug("[ENCODED] Writing data -> \(message.hexString())", type: .send)
 
                     peripheral.writeValue(message, for: characteristic, type: .withoutResponse)
-                    // Pacing for the without-response writes; the deadline above
-                    // already accounts for it.
+                    // Pacing for the without-response writes; the deadline above already accounts for it.
                     Thread.sleep(forTimeInterval: .milliseconds(100))
                 }
             }
 
-            // Wait for response or timeout deadline...
             _ = writeQ.wait(timeout: deadline)
 
             writeLock.lock()
@@ -312,8 +292,6 @@ extension PeripheralManager: CBPeripheralDelegate {
     private func runHandshakeV2() {
         writeLock.lock()
         guard !isHandshaking else {
-            // A handshake is already running on this link; starting a second one
-            // would interleave auth writes over the same session.
             writeLock.unlock()
             return
         }
@@ -331,9 +309,7 @@ extension PeripheralManager: CBPeripheralDelegate {
         }
     }
 
-    /// Clears the in-flight handshake flag and records whether the handshake
-    /// succeeded. Synchronous so the lock use stays out of the Task's async
-    /// context.
+    /// Clears the handshake flag; synchronous so the lock use stays out of the Task's async context.
     private func finishHandshake() {
         writeLock.lock()
         isHandshaking = false
@@ -341,7 +317,6 @@ extension PeripheralManager: CBPeripheralDelegate {
         writeLock.unlock()
     }
 
-    /// Retries the 365 handshake if the last attempt failed; no-op otherwise.
     func retryHandshakeIfNeeded() {
         guard needsHandshake else {
             return

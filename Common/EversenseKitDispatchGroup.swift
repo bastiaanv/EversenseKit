@@ -1,9 +1,5 @@
-/// Reference-counted DispatchGroup wrapper.
-///
-/// Discipline: `count` and `group.enter()`/`group.leave()` are always updated
-/// under `lock` in the same critical section, so the group can never see a
-/// `leave()` before its matching `enter()` (which would make `wait()` never
-/// return). `leave()` on a drained group is a no-op instead of a crash.
+/// Reference-counted DispatchGroup wrapper. enter()/leave() update `count` and the
+/// DispatchGroup under `lock` together, so the group can never see a leave before its enter.
 final class EversenseKitDispatchGroup {
     private let group = DispatchGroup()
     private let lock = NSLock()

@@ -5,10 +5,7 @@ class PlacementGuideViewModel: ObservableObject {
     @Published var strengthRaw: UInt16 = 0
     @Published var lastUpdate = ""
 
-    /// Guards `running`: written by `stop()` on the main thread and read by the
-    /// polling loop on a background queue. A queue cannot confine it because the
-    /// loop blocks (Thread.sleep) for its whole lifetime, so a stop enqueued on
-    /// the same queue would never be observed.
+    /// Guards `running`: the polling loop blocks (Thread.sleep) for its whole lifetime, so a stop enqueued on the same queue would never be observed.
     private let runningLock = NSLock()
     private var _running = true
 

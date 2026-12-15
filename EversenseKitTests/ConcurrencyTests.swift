@@ -3,15 +3,7 @@ import Foundation
 import Testing
 @testable import EversenseKit
 
-/// Concurrency regression tests for issue #84 (thread-safety fixes).
 struct ConcurrencyTests {
-    // MARK: - EversenseKitDispatchGroup
-
-    /// N threads churn balanced enter/leave pairs while one enter is held.
-    /// The old `enter()` incremented `count` under the lock but called
-    /// `group.enter()` after releasing it, so a concurrent `leave()` could
-    /// leave the group before its matching enter: the wait below would either
-    /// return success early (imbalance) or trap on an over-leave.
     @Test func concurrentEnterLeaveStressStaysBalanced() async throws {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -42,7 +34,6 @@ struct ConcurrencyTests {
                     churnDone.wait()
                 }
 
-                // Only the held enter is outstanding: the group must not drain.
                 #expect(group.wait(timeout: .now()) == .timedOut)
                 group.leave()
                 #expect(group.wait(timeout: .now()) == .success)
@@ -52,8 +43,6 @@ struct ConcurrencyTests {
         }
     }
 
-    /// Plain stress: every enter is matched by a leave, so the group must be
-    /// empty once all threads are done (wait returns immediately).
     @Test func enterLeavePairsFromManyThreadsDrainCompletely() async throws {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -85,15 +74,10 @@ struct ConcurrencyTests {
         }
     }
 
-    // MARK: - CryptoUtil nonce uniqueness
-
-    /// The encrypted payload starts with the two-byte nonce index prefix
-    /// (`messageCount << 2`). Concurrent `encrypt` calls on one session key
-    /// must never be handed the same index, so all prefixes must be distinct.
+    /// The encrypted payload starts with a two-byte nonce index prefix (`messageCount << 2`); concurrent encrypts must never reuse one.
     @Test func concurrentEncryptNeverReusesNonce() async throws {
         let cryptoUtil = CryptoUtil()
 
-        // Derive a session key locally; no network involved.
         let privateKey = P256.KeyAgreement.PrivateKey()
         let salt = Data([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08])
         try cryptoUtil.generateSessionKey(
@@ -121,11 +105,6 @@ struct ConcurrencyTests {
         #expect(uniquePrefixes.count == total, "Nonce prefixes must be unique across concurrent encrypt calls")
     }
 
-    // MARK: - Shared static state
-
-    /// An unset (0) sensor ID length must never be handed to packet parsers:
-    /// they would compute offsets from zero. The accessor falls back to the
-    /// firmware-documented length.
     @Test func sensorIdLengthFallsBackWhenUnset() {
         Eversense365.sensorIdLength = 0x00
         #expect(Eversense365.sensorIdLength == 0x0A)
@@ -137,8 +116,6 @@ struct ConcurrencyTests {
         Eversense365.sensorIdLength = 0x0A
     }
 
-    /// Concurrent reads and writes of the shared static must each observe a
-    /// whole, previously stored value (no torn or zero reads).
     @Test func sensorIdLengthConcurrentAccessIsSerialized() async throws {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -167,8 +144,6 @@ struct ConcurrencyTests {
         }
     }
 
-    /// `EversenseLogger.cgmManager` is a mutable static read from every logging
-    /// thread; concurrent set/get must stay atomic.
     @Test func loggerCgmManagerStaticAccessIsSerialized() async throws {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {

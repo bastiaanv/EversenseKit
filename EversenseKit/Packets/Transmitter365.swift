@@ -4,12 +4,7 @@ extension Eversense365 {
     static let fakeAppVersion = "8.0.4"
     static let logger = EversenseLogger(category: "TransmitterState365")
 
-    /// Sensor ID length in bytes reported by the transmitter during
-    /// GetSensorInformation. Guarded by `sensorIdLengthLock`: fullSync updates it
-    /// on the CGM operation queue while packet parsing reads it on BLE/Task
-    /// threads. A stored 0 (never set, e.g. before the first full sync) falls back
-    /// to the firmware-documented length on read so offsets are never silently
-    /// computed from zero.
+    /// Guarded by `sensorIdLengthLock`; a stored 0 (never set) falls back to the firmware-documented length.
     private static let sensorIdLengthLock = NSLock()
     private static var _sensorIdLength = 0x00
 
