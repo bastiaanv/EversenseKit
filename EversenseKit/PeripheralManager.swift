@@ -85,7 +85,7 @@ class PeripheralManager: NSObject {
                 if packet.responseType != Eversense365.PacketIds.AuthenticateV2ResponseId.rawValue {
                     data = cryptoUtil.encrypt(data: data)
                 }
-                let encodedMessage = EncodingOperations.encode(data: data, chunkSize: maxPacketSize)
+                let encodedMessage = try EncodingOperations.encode(data: data, chunkSize: maxPacketSize)
                 for message in EncodingOperations.split(data: encodedMessage, chunkSize: maxPacketSize) {
                     logger.debug("[ENCODED] Writing data -> \(message.hexString())", type: .send)
 
@@ -422,11 +422,17 @@ extension PeripheralManager {
 extension PeripheralManager {
     private func authFlowV2() async {
         if cgmManager.state.publicKeyV2 == nil || cgmManager.state.privateKeyV2 == nil || cgmManager.state.clientIdV2 == nil {
-            let (newPrivateKey, newPublicKey, newClientId) = cryptoUtil.generateKeyPair()
-            cgmManager.updateState {
-                $0.publicKeyV2 = newPublicKey
-                $0.privateKeyV2 = newPrivateKey
-                $0.clientIdV2 = newClientId
+            do {
+                let (newPrivateKey, newPublicKey, newClientId) = try cryptoUtil.generateKeyPair()
+                cgmManager.updateState {
+                    $0.publicKeyV2 = newPublicKey
+                    $0.privateKeyV2 = newPrivateKey
+                    $0.clientIdV2 = newClientId
+                }
+            } catch {
+                logger.error("Failed to generate keypair: \(error.localizedDescription)")
+                failConnect(.preconditionFailed(reason: "Failed to generate keypair..."))
+                return
             }
         }
 
