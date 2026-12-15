@@ -588,24 +588,32 @@ extension PeripheralManager {
 // Eversense 365 specific auth flow
 extension PeripheralManager {
     private func authFlowV2() async {
-        if cgmManager.state.publicKeyV2 == nil || cgmManager.state.privateKeyV2 == nil || cgmManager.state.clientIdV2 == nil {
+        // One credential snapshot for the flow: the keychain item wins per
+        // field, plaintext state fills gaps while a failed migration has not
+        // been retried.
+        var credentials = cgmManager.storedCredentials ?? Credentials()
+
+        if credentials.publicKeyV2 == nil || credentials.privateKeyV2 == nil || credentials.clientIdV2 == nil {
             do {
                 let (newPrivateKey, newPublicKey, newClientId) = try cryptoUtil.generateKeyPair()
-                cgmManager.updateState {
-                    $0.publicKeyV2 = newPublicKey
-                    $0.privateKeyV2 = newPrivateKey
-                    $0.clientIdV2 = newClientId
+                try cgmManager.keychain.updateEversenseCredentials { stored in
+                    stored.publicKeyV2 = newPublicKey
+                    stored.privateKeyV2 = newPrivateKey
+                    stored.clientIdV2 = newClientId
                 }
+                credentials.publicKeyV2 = newPublicKey
+                credentials.privateKeyV2 = newPrivateKey
+                credentials.clientIdV2 = newClientId
             } catch {
-                logger.error("Failed to generate keypair: \(error.localizedDescription)")
+                logger.error("Failed to generate or store keypair: \(error.localizedDescription)")
                 failConnect(.preconditionFailed(reason: "Failed to generate keypair..."))
                 return
             }
         }
 
         guard
-            let clientId = cgmManager.state.clientIdV2,
-            let privateKey = cgmManager.state.privateKeyV2
+            let clientId = credentials.clientIdV2,
+            let privateKey = credentials.privateKeyV2
         else {
             logger.error("Failed to generate keypair")
             failConnect(.preconditionFailed(reason: "Failed to generate keypair..."))
@@ -615,11 +623,12 @@ extension PeripheralManager {
         var hasEnteredAuthFlow = false
 
         do {
-            if cgmManager.state.certificateV2 == nil {
+            if credentials.certificateV2 == nil {
                 hasEnteredAuthFlow = true
                 guard
-                    let credentials = cgmManager.keychain.getEversenseCredentials(),
-                    let publicKey = cgmManager.state.publicKeyV2
+                    let username = credentials.username,
+                    let password = credentials.password,
+                    let publicKey = credentials.publicKeyV2
                 else {
                     logger.error("Missing credentials...")
                     failConnect(.preconditionFailed(reason: "Missing credentials..."))
@@ -631,8 +640,8 @@ extension PeripheralManager {
 
                 let accessResponse = try await AuthenticationApi.login(
                     cgmManager: cgmManager,
-                    username: credentials.username,
-                    password: credentials.password
+                    username: username,
+                    password: password
                 )
 
                 func requestCertificate(flags: Bool) async -> SecureKeyResponse? {
@@ -677,7 +686,9 @@ extension PeripheralManager {
                     return
                 }
 
-                cgmManager.updateState { $0.certificateV2 = certificate }
+                try cgmManager.keychain.updateEversenseCredentials { stored in
+                    stored.certificateV2 = certificate
+                }
                 guard let certificateData = Data(hexString: certificate) else {
                     // The certificate is key material: log its length only.
                     logger.error("Could not parse certificate - \(certificate.count) chars")
@@ -726,7 +737,7 @@ extension PeripheralManager {
         } catch {
             if hasEnteredAuthFlow {
                 // Only reset certificate if auth flow failed
-                cgmManager.updateState { $0.certificateV2 = nil }
+                try? cgmManager.keychain.updateEversenseCredentials { $0.certificateV2 = nil }
             }
 
             logger.error("Failed to write Auth v2 - \(error.localizedDescription)")

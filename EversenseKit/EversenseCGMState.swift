@@ -241,6 +241,9 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         value["recentGlucoseTrend"] = recentGlucoseTrend.rawValue
         value["security"] = security.rawValue
         value["apiZone"] = apiZone.rawValue
+        // Credential keys: only written while the migration window still holds
+        // plaintext (see the property comments below). A successful migration
+        // clears them, so steady-state persistence carries no credentials.
         value["username"] = username
         value["password"] = password
         value["accessToken"] = accessToken
@@ -354,8 +357,14 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
     // Eversense 365
     public var security: SecurityType = .none
     public var apiZone: EversenseApiZone
-    public var username: String? // UNUSED
-    public var password: String? // UNUSED
+
+    // Credentials: the keychain is the store of record. These properties only
+    // carry values during the keychain migration window — plaintext persisted
+    // by older versions, or a migration whose keychain write failed and must
+    // stay retryable. A successful migration clears them, so steady-state
+    // persistence carries no credentials.
+    public var username: String?
+    public var password: String?
     public var accessToken: String?
     public var accessTokenExpiration: Date?
 
@@ -470,5 +479,36 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         default:
             return "high (>=200)"
         }
+    }
+}
+
+extension EversenseCGMState {
+    /// Plaintext credentials still held in state — only during the keychain
+    /// migration window (plaintext persisted by older versions, or a
+    /// migration whose keychain write failed). `nil` in steady state.
+    var plaintextCredentials: Credentials? {
+        let credentials = Credentials(
+            username: username,
+            password: password,
+            accessToken: accessToken,
+            accessTokenExpiration: accessTokenExpiration,
+            publicKeyV2: publicKeyV2,
+            privateKeyV2: privateKeyV2,
+            clientIdV2: clientIdV2,
+            certificateV2: certificateV2
+        )
+        return credentials.hasSecrets ? credentials : nil
+    }
+
+    /// Clears the plaintext credentials after a successful keychain migration.
+    mutating func clearPlaintextCredentials() {
+        username = nil
+        password = nil
+        accessToken = nil
+        accessTokenExpiration = nil
+        publicKeyV2 = nil
+        privateKeyV2 = nil
+        clientIdV2 = nil
+        certificateV2 = nil
     }
 }

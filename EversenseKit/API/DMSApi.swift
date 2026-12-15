@@ -880,8 +880,9 @@ enum DMSApi {
     }
 
     private static func validCachedToken(cgmManager: EversenseCGMManager) -> String? {
-        guard let accessToken = cgmManager.state.accessToken,
-              let expiration = cgmManager.state.accessTokenExpiration,
+        let credentials = cgmManager.storedCredentials
+        guard let accessToken = credentials?.accessToken,
+              let expiration = credentials?.accessTokenExpiration,
               expiration.timeIntervalSinceNow > 0
         else {
             return nil
@@ -891,7 +892,10 @@ enum DMSApi {
     }
 
     private static func performTokenRefresh(cgmManager: EversenseCGMManager) async -> String? {
-        guard let credentials = cgmManager.keychain.getEversenseCredentials() else {
+        guard let credentials = cgmManager.storedCredentials,
+              let username = credentials.username,
+              let password = credentials.password
+        else {
             logger.error("User not logged in...")
             return nil
         }
@@ -899,8 +903,8 @@ enum DMSApi {
         do {
             let response = try await AuthenticationApi.login(
                 cgmManager: cgmManager,
-                username: credentials.username,
-                password: credentials.password
+                username: username,
+                password: password
             )
 
             // A non-positive expires_in means the token is already expired;
@@ -910,9 +914,17 @@ enum DMSApi {
                 return nil
             }
 
-            cgmManager.updateState {
-                $0.accessToken = response.accessToken
-                $0.accessTokenExpiration = expiration
+            do {
+                try cgmManager.keychain.updateEversenseCredentials { stored in
+                    stored.accessToken = response.accessToken
+                    stored.accessTokenExpiration = expiration
+                }
+            } catch {
+                // The fresh token is still valid for this request; only the
+                // cache write failed, and the next request will refresh again.
+                // Log domain/code only — never the token.
+                let nsError = error as NSError
+                logger.error("Failed to cache refreshed token - domain: \(nsError.domain), code: \(nsError.code)")
             }
 
             return response.accessToken

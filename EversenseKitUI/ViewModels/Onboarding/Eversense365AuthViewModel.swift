@@ -32,11 +32,14 @@ class Eversense365AuthViewModel: ObservableObject {
                 }
 
                 // Throws on failure so a keychain write that didn't stick can't
-                // advance onboarding with missing credentials.
-                try cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
-                cgmManager.updateState {
-                    $0.accessToken = response.accessToken
-                    $0.accessTokenExpiration = tokenExpiration
+                // advance onboarding with missing credentials. Merge-write: the
+                // account credentials and the fresh token replace the stored
+                // ones; the device key pair and certificate survive a re-login.
+                try cgmManager.keychain.updateEversenseCredentials { stored in
+                    stored.username = username
+                    stored.password = password
+                    stored.accessToken = response.accessToken
+                    stored.accessTokenExpiration = tokenExpiration
                 }
 
                 await MainActor.run {

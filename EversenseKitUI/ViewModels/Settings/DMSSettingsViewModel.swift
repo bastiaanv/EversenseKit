@@ -113,7 +113,15 @@ class DMSSettingsViewModel: ObservableObject {
 
     func save() {
         do {
-            try cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
+            // Merge-write: the new account credentials replace the stored ones
+            // and the cached token is invalidated; the device key pair and
+            // certificate survive a settings save.
+            try cgmManager.keychain.updateEversenseCredentials { stored in
+                stored.username = username
+                stored.password = password
+                stored.accessToken = nil
+                stored.accessTokenExpiration = nil
+            }
         } catch {
             // Surface the failure: the settings below would otherwise persist
             // while the credentials never made it into the keychain.
@@ -125,15 +133,13 @@ class DMSSettingsViewModel: ObservableObject {
             $0.shouldUploadToEversenseDMS = enabled
             $0.apiZone = apiZone
             $0.uploadBatchSize = batchSize
-            $0.accessToken = nil
-            $0.accessTokenExpiration = nil
         }
 
         updateFollowers()
     }
 
     private func checkDirtyState() {
-        let credentials = cgmManager.keychain.getEversenseCredentials()
+        let credentials = cgmManager.storedCredentials
         DispatchQueue.main.async {
             self.isDirty = (
                 self.cgmManager.state.shouldUploadToEversenseDMS != self.enabled ||
@@ -148,7 +154,7 @@ class DMSSettingsViewModel: ObservableObject {
 
 extension DMSSettingsViewModel: StateObserver {
     func stateDidUpdate(_ state: EversenseCGMState) {
-        let credentials = cgmManager.keychain.getEversenseCredentials()
+        let credentials = cgmManager.storedCredentials
         DispatchQueue.main.async {
             self.enabled = state.shouldUploadToEversenseDMS
             self.username = credentials?.username ?? ""

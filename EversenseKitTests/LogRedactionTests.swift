@@ -32,6 +32,35 @@ struct LogRedactionTests {
         ])
     }
 
+    /// Credential store whose writes always fail, standing in for a keychain
+    /// the test runner cannot reach.
+    private struct FailingCredentialStore: EversenseCredentialStoring {
+        struct WriteFailure: Error {}
+
+        func getEversenseCredentials() -> Credentials? { nil }
+        func setEversenseCredentials(credentials: Credentials?) throws {}
+        func updateEversenseCredentials(_ body: (inout Credentials) -> Void) throws {
+            throw WriteFailure()
+        }
+    }
+
+    @Test func migrationFailureLogsOnlyErrorDomainAndCode() {
+        EversenseLogger.isCapturing = true
+        defer { EversenseLogger.isCapturing = false }
+
+        _ = EversenseCGMManager.migratePlaintextCredentials(
+            from: stateWithSecrets(),
+            keychain: FailingCredentialStore()
+        )
+
+        let captured = EversenseLogger.capturedMessages.joined(separator: "\n")
+        #expect(captured.contains("Failed to migrate credentials"), "the migration failure was not logged")
+
+        for secret in [username, password, accessToken, certificate, "deadbeef"] {
+            #expect(!captured.contains(secret), "migration error leaked \(secret)")
+        }
+    }
+
     @Test func stateDebugDescriptionRedactsSecretsAndHealthData() {
         let description = stateWithSecrets().debugDescription
 
