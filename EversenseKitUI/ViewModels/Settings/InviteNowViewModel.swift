@@ -51,13 +51,11 @@ class InviteNowViewModel: ObservableObject {
         isValid = false
         isLoading = false
         error = ""
+        dismiss = nil
     }
 
     func checkValid() {
-        let valid = fullName.count > 2 && email.isValidEmail
-        DispatchQueue.main.async {
-            self.isValid = valid
-        }
+        isValid = fullName.count > 2 && email.isValidEmail
     }
 }
 

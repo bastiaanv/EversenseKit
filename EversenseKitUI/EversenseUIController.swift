@@ -96,14 +96,18 @@ class EversenseUIController: UINavigationController, CGMManagerOnboarding, Compl
             )
 
         case .onboardingAuth:
-            let viewModel = Eversense365AuthViewModel(cgmManager, is365, { self.navigateTo(.onboardingScan) })
+            let viewModel = Eversense365AuthViewModel(cgmManager, is365, { [weak self] in self?.navigateTo(.onboardingScan) })
             return hostingController(
                 rootView: EversenseAuth(viewModel: viewModel),
                 title: String(localized: "Eversense Account", comment: "Login header")
             )
 
         case .onboardingScan:
-            let completion = {
+            let completion = { [weak self] in
+                guard let self else {
+                    return
+                }
+
                 self.cgmManager.updateState {
                     $0.isOnboarded = true
                     $0.sensorStartReportedFor = nil
@@ -111,8 +115,8 @@ class EversenseUIController: UINavigationController, CGMManagerOnboarding, Compl
 
                 if let cgmManagerOnboardingDelegate = self.cgmManagerOnboardingDelegate {
                     DispatchQueue.main.async {
-                        cgmManagerOnboardingDelegate.cgmManagerOnboarding(didOnboardCGMManager: self.cgmManager)
                         cgmManagerOnboardingDelegate.cgmManagerOnboarding(didCreateCGMManager: self.cgmManager)
+                        cgmManagerOnboardingDelegate.cgmManagerOnboarding(didOnboardCGMManager: self.cgmManager)
                         self.completionDelegate?.completionNotifyingDidComplete(self)
                     }
                 } else {
@@ -130,7 +134,11 @@ class EversenseUIController: UINavigationController, CGMManagerOnboarding, Compl
             )
 
         case .settings:
-            let deleteCgm: () -> Void = {
+            let deleteCgm: () -> Void = { [weak self] in
+                guard let self else {
+                    return
+                }
+
                 Task {
                     await self.cgmManager.delete()
                     self.completionDelegate?.completionNotifyingDidComplete(self)
@@ -140,13 +148,13 @@ class EversenseUIController: UINavigationController, CGMManagerOnboarding, Compl
             let viewModel = EversenseSettingsViewModel(
                 cgmManager: cgmManager,
                 deleteCgm: deleteCgm,
-                toTransmitterInfo: { self.navigateTo(.transmitterInfo) },
-                toTransmitterSettings: { self.navigateTo(.transmitterSettings) },
-                toDMSSettings: { self.navigateTo(.dmsSettings) },
-                toPlacementGuide: { self.navigateTo(.placementGuide) },
-                toCalibration: { self.navigateTo(.calibration) },
-                toCalibrationHistory: { self.navigateTo(.calibrationHistory) },
-                toAlertHistory: { self.navigateTo(.alertHistory) }
+                toTransmitterInfo: { [weak self] in self?.navigateTo(.transmitterInfo) },
+                toTransmitterSettings: { [weak self] in self?.navigateTo(.transmitterSettings) },
+                toDMSSettings: { [weak self] in self?.navigateTo(.dmsSettings) },
+                toPlacementGuide: { [weak self] in self?.navigateTo(.placementGuide) },
+                toCalibration: { [weak self] in self?.navigateTo(.calibration) },
+                toCalibrationHistory: { [weak self] in self?.navigateTo(.calibrationHistory) },
+                toAlertHistory: { [weak self] in self?.navigateTo(.alertHistory) }
             )
             return hostingController(
                 rootView: EversenseSettingsView(viewModel: viewModel),
@@ -182,7 +190,7 @@ class EversenseUIController: UINavigationController, CGMManagerOnboarding, Compl
             }
 
         case .calibration:
-            let viewModel = CalibrationViewModel(cgmManager: cgmManager, displayGlucosePreference.unit, goBack)
+            let viewModel = CalibrationViewModel(cgmManager: cgmManager, displayGlucosePreference, { [weak self] in self?.goBack() })
             return hostingController(
                 rootView: CalibrationView(viewModel: viewModel),
                 title: String(localized: "Calibration", comment: "Calibation header")
@@ -227,6 +235,19 @@ class EversenseUIController: UINavigationController, CGMManagerOnboarding, Compl
 
         _ = screenStack.popLast()
         popViewController(animated: true)
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        didShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        let depth = navigationController.viewControllers.count
+        guard screenStack.count > depth else {
+            return
+        }
+
+        screenStack.removeLast(screenStack.count - depth)
     }
 
     private func onboardingNextStep(_ cgmType: Int) {

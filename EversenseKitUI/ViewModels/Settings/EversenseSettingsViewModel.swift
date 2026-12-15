@@ -3,7 +3,7 @@ import LoopKit
 import SwiftUI
 
 struct ActiveAlarmItem: Identifiable {
-    let id = UUID()
+    var id: UInt8 { code.rawValue }
     let code: Alarm
     let codeRaw: UInt8
     let priority: UInt8
@@ -92,6 +92,10 @@ class EversenseSettingsViewModel: ObservableObject {
     }
 
     public func readGlucose() {
+        guard !forceSyncing else {
+            return
+        }
+
         forceSyncing = true
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -127,6 +131,8 @@ extension EversenseSettingsViewModel: StateObserver {
 
         if let value = state.recentGlucoseInMgDl {
             lastMeasurement = LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: Double(value))
+        } else {
+            lastMeasurement = LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: 0)
         }
 
         if let value = state.recentGlucoseDateTime {
@@ -137,7 +143,9 @@ extension EversenseSettingsViewModel: StateObserver {
             lastSync = timeFormatter.string(from: value)
         }
 
-        if let lastCalibration = state.lastCalibration, let nextCalibration = state.nextCalibration {
+        if let lastCalibration = state.lastCalibration, let nextCalibration = state.nextCalibration,
+           nextCalibration > lastCalibration
+        {
             let calibrationPeriod = nextCalibration.timeIntervalSince(lastCalibration)
             let calibrationAge = lastCalibration.timeIntervalSinceNow * -1
             let nextCalibrationIn = calibrationPeriod - calibrationAge
@@ -152,7 +160,7 @@ extension EversenseSettingsViewModel: StateObserver {
             nextCalibrationHours = max(floor(nextCalibrationIn.truncatingRemainder(dividingBy: .days(1)) / .hours(1)), 0)
             nextCalibrationMinutes = max(floor(nextCalibrationIn.truncatingRemainder(dividingBy: .hours(1)) / .minutes(1)), 0)
 
-            if nextCalibrationProcess == 1 {
+            if nextCalibrationProcess >= 1 {
                 nextCalibrationProcessColor = .red
             } else if nextCalibrationIn <= .hours(24) {
                 nextCalibrationProcessColor = .orange

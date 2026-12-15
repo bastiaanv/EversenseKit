@@ -18,17 +18,7 @@ class AlertHistoryViewModel: ObservableObject {
     @Published var isLoading = true
     @Published var history: [AlertGroup] = []
 
-    private var dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        return formatter
-    }()
-
-    private var timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        return formatter
-    }()
+    private var fetchTask: Task<Void, Never>?
 
     private let logger = EversenseLogger(category: "AlertHistoryViewModel")
     private let cgmManager: EversenseCGMManager
@@ -36,11 +26,33 @@ class AlertHistoryViewModel: ObservableObject {
         self.cgmManager = cgmManager
     }
 
+    deinit {
+        fetchTask?.cancel()
+    }
+
     func start() {
-        Task {
+        // Task-local: DateFormatter is not thread-safe across concurrent fetches.
+        let dateFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            return formatter
+        }()
+
+        let timeFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.timeStyle = .short
+            return formatter
+        }()
+
+        fetchTask?.cancel()
+        fetchTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+
             await MainActor.run {
-                isLoading = true
-                history = []
+                self.isLoading = true
+                self.history = []
             }
 
             do {
@@ -59,8 +71,8 @@ class AlertHistoryViewModel: ObservableObject {
                     guard range.from <= range.to else {
                         logger.warning("[365] No pages to fetch...")
                         await MainActor.run {
-                            isLoading = false
-                            history = []
+                            self.isLoading = false
+                            self.history = []
                         }
                         return
                     }
@@ -91,8 +103,8 @@ class AlertHistoryViewModel: ObservableObject {
                     }
 
                     await MainActor.run { [tempHistory] in
-                        isLoading = false
-                        history = tempHistory
+                        self.isLoading = false
+                        self.history = tempHistory
                     }
 
                 } else {
@@ -106,8 +118,8 @@ class AlertHistoryViewModel: ObservableObject {
                     guard range.from <= range.to else {
                         logger.warning("[E3] No pages to fetch...")
                         await MainActor.run {
-                            isLoading = false
-                            history = []
+                            self.isLoading = false
+                            self.history = []
                         }
                         return
                     }
@@ -135,12 +147,15 @@ class AlertHistoryViewModel: ObservableObject {
                     }
 
                     await MainActor.run { [tempHistory] in
-                        isLoading = false
-                        history = tempHistory
+                        self.isLoading = false
+                        self.history = tempHistory
                     }
                 }
             } catch {
                 logger.error("Failed to fetch alert history: \(error)")
+                await MainActor.run {
+                    self.isLoading = false
+                }
             }
         }
     }

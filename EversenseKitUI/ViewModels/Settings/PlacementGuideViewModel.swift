@@ -48,35 +48,37 @@ class PlacementGuideViewModel: ObservableObject {
         _running = false
     }
 
+    deinit {
+        stop()
+    }
+
     private func updateSignalStrength(cgmManager: EversenseCGMManager) {
-        guard running else {
+        while running {
             if cgmManager.state.is365 {
-                Eversense365.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
+                if let response = Eversense365.updateSignalStrength(cgmManager: cgmManager) {
+                    DispatchQueue.main.async {
+                        self.lastUpdate = self.dateFormatter.string(from: Date.now)
+                        self.strength = response.signalStrength
+                        self.strengthRaw = min(response.rawValue, 100)
+                    }
+                }
             } else {
-                EversenseE3.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
+                if let response = EversenseE3.updateSignalStrength(cgmManager: cgmManager) {
+                    DispatchQueue.main.async {
+                        self.lastUpdate = self.dateFormatter.string(from: Date.now)
+                        self.strength = response.signalStrength
+                        self.strengthRaw = min(response.rawValue / 20, 100)
+                    }
+                }
             }
-            return
+
+            Thread.sleep(forTimeInterval: .seconds(0.5))
         }
 
         if cgmManager.state.is365 {
-            if let response = Eversense365.updateSignalStrength(cgmManager: cgmManager) {
-                DispatchQueue.main.async {
-                    self.lastUpdate = self.dateFormatter.string(from: Date.now)
-                    self.strength = response.signalStrength
-                    self.strengthRaw = min(response.rawValue, 100)
-                }
-            }
+            Eversense365.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
         } else {
-            if let response = EversenseE3.updateSignalStrength(cgmManager: cgmManager) {
-                DispatchQueue.main.async {
-                    self.lastUpdate = self.dateFormatter.string(from: Date.now)
-                    self.strength = response.signalStrength
-                    self.strengthRaw = response.rawValue / 20
-                }
-            }
+            EversenseE3.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
         }
-
-        Thread.sleep(forTimeInterval: .seconds(0.5))
-        updateSignalStrength(cgmManager: cgmManager)
     }
 }

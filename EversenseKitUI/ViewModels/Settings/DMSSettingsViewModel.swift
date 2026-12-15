@@ -1,3 +1,4 @@
+@MainActor
 class DMSSettingsViewModel: ObservableObject {
     @Published var enabled: Bool = false {
         didSet { checkDirtyState() }
@@ -35,6 +36,7 @@ class DMSSettingsViewModel: ObservableObject {
 
     let inviteNowViewModel: InviteNowViewModel
     private let cgmManager: EversenseCGMManager
+    private var followersTask: Task<Void, Never>?
     init(cgmManager: EversenseCGMManager, inviteNowViewModel: InviteNowViewModel) {
         self.cgmManager = cgmManager
         self.inviteNowViewModel = inviteNowViewModel
@@ -45,11 +47,17 @@ class DMSSettingsViewModel: ObservableObject {
     }
 
     deinit {
+        followersTask?.cancel()
         cgmManager.removeStateObserver(state: self)
     }
 
     func updateFollowers() {
-        Task {
+        followersTask?.cancel()
+        followersTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+
             do {
                 let result = try await DMSApi.updateFollowers(cgmManager: cgmManager)
                 await MainActor.run {
@@ -93,6 +101,8 @@ class DMSSettingsViewModel: ObservableObject {
         guard let follower = followerToBeRemoved else {
             return
         }
+
+        followerToBeRemoved = nil
 
         Task {
             do {
@@ -140,22 +150,20 @@ class DMSSettingsViewModel: ObservableObject {
 
     private func checkDirtyState() {
         let credentials = cgmManager.storedCredentials
-        DispatchQueue.main.async {
-            self.isDirty = (
-                self.cgmManager.state.shouldUploadToEversenseDMS != self.enabled ||
-                    credentials?.username != self.username ||
-                    credentials?.password != self.password ||
-                    self.cgmManager.state.uploadBatchSize != self.batchSize ||
-                    self.cgmManager.state.apiZone != self.apiZone
-            )
-        }
+        isDirty = (
+            cgmManager.state.shouldUploadToEversenseDMS != enabled ||
+                credentials?.username != username ||
+                credentials?.password != password ||
+                cgmManager.state.uploadBatchSize != batchSize ||
+                cgmManager.state.apiZone != apiZone
+        )
     }
 }
 
 extension DMSSettingsViewModel: StateObserver {
-    func stateDidUpdate(_ state: EversenseCGMState) {
-        let credentials = cgmManager.storedCredentials
-        DispatchQueue.main.async {
+    nonisolated func stateDidUpdate(_ state: EversenseCGMState) {
+        Task { @MainActor in
+            let credentials = self.cgmManager.storedCredentials
             self.enabled = state.shouldUploadToEversenseDMS
             self.username = credentials?.username ?? ""
             self.password = credentials?.password ?? ""
