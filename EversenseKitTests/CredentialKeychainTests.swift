@@ -233,6 +233,32 @@ struct CredentialKeychainTests {
         }
     }
 
+    // MARK: - Deletion
+
+    @Test func removeStoredCredentialsClearsTheKeychainItem() throws {
+        let store = FakeCredentialStore()
+        store.stored = Credentials(username: "user@example.com", password: "p")
+
+        EversenseCGMManager.removeStoredCredentials(keychain: store)
+
+        #expect(store.stored == nil)
+        #expect(store.setCalls.count == 1)
+        #expect(store.setCalls[0] == nil)
+    }
+
+    @Test func removeStoredCredentialsSurvivesAKeychainFailure() {
+        struct StoreFailure: Error {}
+        let store = FakeCredentialStore()
+        store.writeError = StoreFailure()
+        store.stored = Credentials(username: "user@example.com")
+
+        // delete() must never be blocked by a failed removal.
+        EversenseCGMManager.removeStoredCredentials(keychain: store)
+
+        // The failed write left the item untouched.
+        #expect(store.stored != nil)
+    }
+
     // MARK: - State serialization
 
     @Test func migratedStateStillRoundTripsThroughThePropertyList() throws {

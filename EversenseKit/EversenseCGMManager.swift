@@ -24,9 +24,9 @@ public class EversenseCGMManager: CGMManager {
     }
 
     let logger = EversenseLogger(category: "CGMManager")
-    /// Used by the static credential migration so it can log without a live
+    /// Used by the static credential helpers so they can log without a live
     /// instance.
-    private static let migrationLogger = EversenseLogger(category: "CGMManager")
+    private static let staticLogger = EversenseLogger(category: "CGMManager")
     internal let bluetoothManager: BluetoothManager
     /// The credential store of record. Typed as the protocol so tests can
     /// inject an in-memory store: the simulator keychain returns -34018 for
@@ -139,6 +139,9 @@ public class EversenseCGMManager: CGMManager {
     /// Serializes all CGM BLE operations so two heartbeats can never run at the same time.
     private let operationQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.operationQueue")
     var isUploadingDMS = false
+    /// The in-flight DMS upload, so teardown (or a superseding read) can
+    /// cancel it. Guarded by `dmsQueue`.
+    private var dmsUploadTask: Task<Void, Never>?
 
     public let managerIdentifier: String = "EversenseCGMManager"
 
@@ -200,7 +203,7 @@ public class EversenseCGMManager: CGMManager {
             return migrated
         } catch {
             let nsError = error as NSError
-            migrationLogger.error("Failed to migrate credentials to keychain - domain: \(nsError.domain), code: \(nsError.code)")
+            staticLogger.error("Failed to migrate credentials to keychain - domain: \(nsError.domain), code: \(nsError.code)")
             return state
         }
     }
@@ -220,11 +223,30 @@ public class EversenseCGMManager: CGMManager {
         return merged.hasSecrets ? merged : nil
     }
 
+    /// Removes the keychain credential item so credentials do not outlive the
+    /// manager. Static for the same reason as `migratePlaintextCredentials`:
+    /// tests cannot construct a live manager.
+    static func removeStoredCredentials(keychain: any EversenseCredentialStoring) {
+        do {
+            try keychain.setEversenseCredentials(credentials: nil)
+        } catch {
+            let nsError = error as NSError
+            staticLogger.error("Failed to remove keychain credentials - domain: \(nsError.domain), code: \(nsError.code)")
+        }
+    }
+
     func cleanup() {
         logger.info("Cleaning up CGMManager")
         updateState {
             $0.bleNameString = nil
             $0.peripheralIdentifier = nil
+        }
+
+        // Cancel the in-flight DMS upload; queued data stays queued and is
+        // retried once the manager is paired again.
+        dmsQueue.sync {
+            dmsUploadTask?.cancel()
+            dmsUploadTask = nil
         }
 
         bluetoothManager.stopScan()
@@ -261,6 +283,9 @@ public class EversenseCGMManager: CGMManager {
 
     public func delete() async {
         cleanup()
+        // The keychain item outlives the manager: remove it so credentials do
+        // not linger after the user deletes the CGM.
+        Self.removeStoredCredentials(keychain: keychain)
         await cgmManagerDelegate?.cgmManagerWantsDeletion(self)
     }
 }
@@ -336,6 +361,24 @@ extension EversenseCGMManager {
             return
         }
 
+        // Queue before the read cursor advances below: a crash or suspension
+        // in between can never strand read-but-unqueued data, and dedup keeps
+        // a re-read from duplicating the queue.
+        if self.state.shouldUploadToEversenseDMS {
+            self.enqueueForDMS(samples)
+
+            let task = Task { [weak self] in
+                guard let self else { return }
+                await self.uploadToDMS(currentGlucose: currentGlucose)
+            }
+            self.dmsQueue.sync {
+                // A superseding read cancels the previous upload; its data
+                // stays queued and is retried.
+                self.dmsUploadTask?.cancel()
+                self.dmsUploadTask = task
+            }
+        }
+
         self.updateState { state in
             state.recentGlucoseInMgDl = currentGlucose.glucoseInMgDl
             state.recentGlucoseDateTime = currentGlucose.datetime
@@ -364,28 +407,21 @@ extension EversenseCGMManager {
 
             delegate.cgmManager(self, hasNew: .newData(newData))
 
-            let sensorID = self.state.sensorId.hexString()
-            if !self.state.sensorId.isEmpty, self.state.sensorStartReportedFor != sensorID {
+            // One snapshot: the guard, the event and the bookkeeping must
+            // agree on the sensor being reported.
+            let state = self.state
+            let sensorID = state.sensorId.hexString()
+            if !state.sensorId.isEmpty, state.sensorStartReportedFor != sensorID {
                 let insertionEvent = PersistedCgmEvent(
-                    date: self.state.activatedAt,
+                    date: state.activatedAt,
                     type: .sensorStart,
                     deviceIdentifier: sensorID,
-                    expectedLifetime: self.state.is365 ? .days(365) : .days(180),
+                    expectedLifetime: state.is365 ? .days(365) : .days(180),
                     warmupPeriod: .hours(24)
                 )
                 delegate.cgmManager(self, hasNew: [insertionEvent])
 
                 self.updateState { $0.sensorStartReportedFor = sensorID }
-            }
-        }
-
-        if self.state.shouldUploadToEversenseDMS {
-            // Queue the freshly-read history before any network work, so a failed or
-            // suspended upload can never discard data that was successfully read.
-            self.enqueueForDMS(samples)
-
-            Task {
-                await self.uploadToDMS(currentGlucose: currentGlucose)
             }
         }
     }
@@ -470,12 +506,9 @@ extension EversenseCGMManager {
         _ lastGlucoseTimestamp: Date,
         fullSync: Bool = true
     ) -> [CGMReading]? {
-        // `lastReadTimestamp` is the BLE read cursor and advances on every successful read.
-        // Fall back to the old single cursor / delegate timestamp for migration.
-        let readFrom = state.lastReadTimestamp
-            ?? state.lastUploadedTimestamp
-            ?? state.lastOnlineSync
-            ?? lastGlucoseTimestamp
+        // `lastReadTimestamp` is the single BLE read cursor; the migration
+        // fallbacks are resolved when the state is decoded.
+        let readFrom = state.lastReadTimestamp ?? lastGlucoseTimestamp
 
         if !state.is365 {
             guard let samples = EversenseE3.readGlucoseData(
