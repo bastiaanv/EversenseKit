@@ -41,6 +41,14 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetCalibrationLogResponse {
+            // Index (2 bytes), date, time, glucose and flag must all be present.
+            guard data.count >= start + 10 else {
+                logger.error("Calibration log response too short - count: \(data.count)")
+                return GetCalibrationLogResponse(
+                    index: 0, datetime: .distantPast, glucoseInMgDl: 0, flag: .UNKNOWN_FAILURE
+                )
+            }
+
             let index = UInt32(data[start]) | UInt32(data[start + 1]) << 8
             let datetime = Date.fromComponents(
                 date: BinaryOperations.toDateComponents(data: data, start: start + 2),

@@ -41,6 +41,11 @@ extension Eversense365 {
         }
 
         func parseResponse(data: Data) -> GetCalibrationLogResponse {
+            guard data.count >= 7 else {
+                logger.error("Calibration log response too short - count: \(data.count)")
+                return GetCalibrationLogResponse(count: 0, calibrationHistory: [])
+            }
+
             guard data[6] == LogTypes.Calibrations.rawValue else {
                 logger.error("Invalid packet type received - expected: \(LogTypes.Glucose.rawValue), actual: \(data[6])")
                 return GetCalibrationLogResponse(count: 0, calibrationHistory: [])

@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetHighGlucoseRepeatIntervalResponse {
-            GetHighGlucoseRepeatIntervalResponse(
+            guard data.count >= start + 1 else {
+                logger.error("High glucose repeat interval response too short - count: \(data.count)")
+                return GetHighGlucoseRepeatIntervalResponse(interval: .minutes(0))
+            }
+
+            return GetHighGlucoseRepeatIntervalResponse(
                 interval: TimeInterval(minutes: Double(data[start]))
             )
         }

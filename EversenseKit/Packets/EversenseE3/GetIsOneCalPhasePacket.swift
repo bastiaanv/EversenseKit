@@ -23,7 +23,12 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetIsOneCalPhaseResponse {
-            GetIsOneCalPhaseResponse(
+            guard data.count >= start + 1 else {
+                logger.error("Is-one-cal-phase response too short - count: \(data.count)")
+                return GetIsOneCalPhaseResponse(value: false)
+            }
+
+            return GetIsOneCalPhaseResponse(
                 value: data[start] == 0x55
             )
         }

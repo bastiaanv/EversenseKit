@@ -23,6 +23,11 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> EversenseE3.GetBleDisconnectResponse {
+            guard data.count >= start + 2 else {
+                logger.error("BLE disconnect response too short - count: \(data.count)")
+                return GetBleDisconnectResponse(interval: 0)
+            }
+
             let value = UInt16(data[start]) | UInt16(data[start + 1]) << 8
 
             return GetBleDisconnectResponse(
