@@ -4,7 +4,6 @@ import Testing
 
 struct PickerGeneratorTests {
     @Test func invalidSettingsReturnNoValues() {
-        // step <= 0 used to loop forever; max < min must stay empty.
         #expect(PickerGenerator.generatePickerValues(
             setting: PickerSettings(min: 0, max: 1, step: 0),
             units: .milligramsPerDeciliter
@@ -20,8 +19,6 @@ struct PickerGeneratorTests {
     }
 
     @Test func valuesSpanInclusiveRangeWithoutDrift() {
-        // 0 ... 1 in 0.1 steps: accumulated addition drifted and dropped the
-        // final value; index-based generation keeps all 11.
         let values = PickerGenerator.generatePickerValues(
             setting: PickerSettings(min: 0, max: 1, step: 0.1),
             units: .milligramsPerDeciliter
@@ -56,8 +53,7 @@ struct PickerGeneratorTests {
     }
 
     @Test func mmolValuesDeduplicateByRoundedFormat() {
-        // 60 -> 3.3, 61 -> 3.4, 62 -> 3.4 mmol/L at "%.1f": the duplicate
-        // key is dropped and the original values are kept.
+        // At "%.1f" 61 and 62 both round to 3.4: the duplicate key is dropped and the original values are kept.
         let values = PickerGenerator.generatePickerValues(
             setting: PickerSettings(min: 60, max: 62, step: 1),
             units: .millimolesPerLiter
