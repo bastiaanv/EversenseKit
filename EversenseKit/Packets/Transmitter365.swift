@@ -70,23 +70,6 @@ extension Eversense365 {
         }
     }
 
-    private static func getRecentGlucose(peripheralManager: PeripheralManager) -> GetGlucoseDataResponse? {
-        do {
-            let response: GetGlucoseDataResponse = try peripheralManager.write(GetGlucoseDataPacket())
-            guard response.glucoseInMgDl < 0x01C2 else {
-                let message =
-                    "Invalid Glucose data - value: \(response.glucoseInMgDl) mg/dl, timestamp: \(response.glucoseDatetime)"
-                logger.warning(message)
-                return nil
-            }
-
-            return response
-        } catch {
-            logger.error("Failed to fetch Glucose data - error: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
     static func fullSync(
         peripheralManager: PeripheralManager,
         cgmManager: EversenseCGMManager
@@ -132,7 +115,6 @@ extension Eversense365 {
             logger.info(
                 "[365] Active alarms: \(activeAlarms.alarms.map(\.code)), signal: \(signalStrength.signalStrength) (\(signalStrength.rawValue)), battery: \(sensorInformation.batteryLevel)%"
             )
-            cgmManager.handleAlarm(alarms: activeAlarms.alarms)
 
             cgmManager.updateState {
                 $0.isSyncing = false
@@ -180,6 +162,11 @@ extension Eversense365 {
                 $0.repeatLowTimeout = patientSettings.repeatLowTimeout
                 $0.repeatHighTimeout = patientSettings.repeatHighTimeout
             }
+
+            // Alarm side effects fire only once the sync has been applied; a
+            // failure after this point must not raise alarms for an incomplete
+            // sync. The alarms are re-read on the next sync.
+            cgmManager.handleAlarm(alarms: activeAlarms.alarms)
 
             if cgmManager.state.shouldUploadToEversenseDMS {
                 do {

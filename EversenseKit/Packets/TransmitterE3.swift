@@ -3,7 +3,7 @@ import LoopKit
 extension EversenseE3 {
     static let fakeAppVersion = "8.0.1"
     static let logger = EversenseLogger(category: "TransmitterStateE3")
-    static let maxGlucose = 450 // mg/dl
+    static let maxGlucose: UInt16 = 450 // mg/dl
 
     static func readGlucoseData(
         peripheralManager: PeripheralManager,
@@ -23,27 +23,31 @@ extension EversenseE3 {
                 lastGlucoseTimestamp: lastGlucoseTimestamp
             )
 
-            var glucoseHistory: [GetGlucoseLogResponse] = []
-            for index in range.map({ Array($0.from ... $0.to) }) ?? [] {
-                let pageResponse: GetGlucoseLogResponse = try peripheralManager.write(GetGlucoseLogPacket(index: index))
-                if pageResponse.glucoseInMgDl >= maxGlucose {
-                    let message =
-                        "Received invalid Glucose data - value: \(pageResponse.glucoseInMgDl) mg/dl, timestamp sample: \(pageResponse.datetime)"
-                    logger.warning(message)
-                    continue
+            let (glucoseHistory, completed) = range.map {
+                readGlucoseLogPages(from: $0.from, to: $0.to, maxGlucose: maxGlucose) { index in
+                    try peripheralManager.write(GetGlucoseLogPacket(index: index))
                 }
+            } ?? ([], true)
 
-                logger.debug("Datetime: \(pageResponse.datetime), Glucose: \(pageResponse.glucoseInMgDl) mg/dl")
-                glucoseHistory.append(pageResponse)
+            // Pagination aborted: deliver nothing so the read cursor does not
+            // advance and the next heartbeat retries the whole window.
+            guard completed else {
+                return nil
             }
 
+            // De-duplicate by timestamp: a repeated page would deliver the
+            // same reading twice.
+            var seenDatetimes = Set<Date>()
             var samples = glucoseHistory
                 .filter { $0.datetime > lastGlucoseTimestamp && $0.datetime != mostRecentGlucose.datetime }
                 .sorted { $0.datetime < $1.datetime }
-                .map {
-                    CGMReading(
-                        glucoseInMgDl: $0.glucoseInMgDl,
-                        datetime: $0.datetime,
+                .compactMap { page -> CGMReading? in
+                    guard seenDatetimes.insert(page.datetime).inserted else {
+                        return nil
+                    }
+                    return CGMReading(
+                        glucoseInMgDl: page.glucoseInMgDl,
+                        datetime: page.datetime,
                         trend: nil,
                         raw: ""
                     )
@@ -63,6 +67,47 @@ extension EversenseE3 {
             logger.error("[E3] Something went wrong during readGlucoseData: \(error)")
             return nil
         }
+    }
+
+    /// Reads the glucose log pages one at a time, retrying a failing page
+    /// once. If it still fails, pagination stops and `completed == false`
+    /// tells the caller to retry the whole window instead of silently
+    /// dropping the pages already read.
+    static func readGlucoseLogPages(
+        from: UInt32,
+        to: UInt32,
+        maxGlucose: UInt16,
+        fetchPage: (UInt32) throws -> GetGlucoseLogResponse
+    ) -> (pages: [GetGlucoseLogResponse], completed: Bool) {
+        var pages: [GetGlucoseLogResponse] = []
+
+        for index in from ... to {
+            let pageResponse: GetGlucoseLogResponse
+            do {
+                pageResponse = try fetchPage(index)
+            } catch {
+                do {
+                    pageResponse = try fetchPage(index)
+                } catch {
+                    logger.warning(
+                        "[E3] Glucose log page \(index) failed after retry - error: \(error.localizedDescription)"
+                    )
+                    return (pages, false)
+                }
+            }
+
+            if pageResponse.glucoseInMgDl >= maxGlucose {
+                let message =
+                    "Received invalid Glucose data - value: \(pageResponse.glucoseInMgDl) mg/dl, timestamp sample: \(pageResponse.datetime)"
+                logger.warning(message)
+                continue
+            }
+
+            logger.debug("Datetime: \(pageResponse.datetime), Glucose: \(pageResponse.glucoseInMgDl) mg/dl")
+            pages.append(pageResponse)
+        }
+
+        return (pages, true)
     }
 
     private static func getRecentGlucose(peripheralManager: PeripheralManager) -> GetCurrentGlucoseResponse? {
@@ -175,7 +220,6 @@ extension EversenseE3 {
             // Get glucose alarms & status
             let glucoseAlarmsStatus: GetGlucoseAlertsAndStatusPacketResonse = try peripheralManager
                 .write(GetGlucoseAlertsAndStatusPacket(currentGlucose: cgmManager.state.recentGlucoseInMgDl ?? 0))
-            cgmManager.handleAlarm(alarms: glucoseAlarmsStatus.alarms)
 
             let vibrateMode: GetVibrateModeResponse = try peripheralManager
                 .write(GetVibrateModePacket())
@@ -268,6 +312,11 @@ extension EversenseE3 {
                 $0.signalStrength = rawSignalStrength.signalStrength
                 $0.signalStrengthRaw = rawSignalStrength.rawValue
             }
+
+            // Alarm side effects fire only once the sync has been applied; a
+            // failure after this point must not raise alarms for an incomplete
+            // sync. The alarms are re-read on the next sync.
+            cgmManager.handleAlarm(alarms: glucoseAlarmsStatus.alarms)
 
             logger.info("[E3] Sync completed - timestamp: \(Date.now)")
 
