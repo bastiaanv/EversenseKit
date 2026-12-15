@@ -87,7 +87,7 @@ extension Eversense365 {
 
             sensorIdLength = sensorInformation.sensorIdLength
 
-            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - Date.nowWithTimezone()
+            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - (Date.nowWithTimezone() ?? Date.now)
                 .timeIntervalSince1970
             if abs(timeDifference) >= TimeInterval.seconds(10) {
                 logger.info("Updating transmitter datetime -> current date \(sensorInformation.transmitterDatetime)")

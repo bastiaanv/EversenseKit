@@ -1,15 +1,23 @@
 extension Data {
     init?(hexString: String) {
-        guard hexString.count.isMultiple(of: 2) else {
+        // Validate up front: empty input, odd length or any non-hex digit is
+        // rejected instead of silently dropping nibbles or dividing by zero.
+        guard !hexString.isEmpty, hexString.count.isMultiple(of: 2), hexString.allSatisfy(\.isHexDigit) else {
             return nil
         }
 
-        let chars = hexString.map { $0 }
-        let bytes = stride(from: 0, to: chars.count, by: 2)
-            .map { String(chars[$0]) + String(chars[$0 + 1]) }
-            .compactMap { UInt8($0, radix: 16) }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(hexString.count / 2)
 
-        guard hexString.count / bytes.count == 2 else { return nil }
+        var pair = ""
+        for char in hexString {
+            pair.append(char)
+            guard pair.count == 2 else { continue }
+            guard let byte = UInt8(pair, radix: 16) else { return nil }
+            bytes.append(byte)
+            pair = ""
+        }
+
         self.init(bytes)
     }
 
@@ -40,14 +48,13 @@ extension Data {
         return output
     }
 
-    static func randomSecure(length: Int) -> Data {
-        var randomNumberGenerator = SecRandomNumberGenerator()
-        return Data((0 ..< length).map { _ in UInt8.random(in: UInt8.min ... UInt8.max, using: &randomNumberGenerator) })
+    static func randomSecure(length: Int) throws -> Data {
+        try SecRandomNumberGenerator.randomBytes(count: length)
     }
 
-    func toUInt64() -> UInt64 {
+    func toUInt64() -> UInt64? {
         guard count <= 8 else {
-            preconditionFailure("Cannot convert Data to UInt64, size too long")
+            return nil
         }
 
         var result: UInt64 = 0
@@ -59,9 +66,9 @@ extension Data {
         return result
     }
 
-    func toInt64() -> Int64 {
+    func toInt64() -> Int64? {
         guard count <= 8 else {
-            preconditionFailure("Cannot convert Data to Int64, size too long")
+            return nil
         }
 
         var result: Int64 = 0
@@ -76,6 +83,12 @@ extension Data {
 
 extension UInt64 {
     func toData(length: Int) -> Data {
+        // A negative count would trap in Data(count:), and lengths > 8 cannot be
+        // represented (the shift would also trap). Invalid lengths yield empty data.
+        guard (0 ... 8).contains(length) else {
+            return Data()
+        }
+
         var output = Data(count: length)
         for i in 0 ..< length {
             output[i] = UInt8((self >> (i * 8)) & 0xFF)
@@ -87,6 +100,12 @@ extension UInt64 {
 
 extension Int64 {
     func toData(length: Int) -> Data {
+        // A negative count would trap in Data(count:), and lengths > 8 cannot be
+        // represented (the shift would also trap). Invalid lengths yield empty data.
+        guard (0 ... 8).contains(length) else {
+            return Data()
+        }
+
         var output = Data(count: length)
         for i in 0 ..< length {
             output[i] = UInt8((self >> (i * 8)) & 0xFF)
