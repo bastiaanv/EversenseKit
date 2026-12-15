@@ -35,14 +35,12 @@ extension EversenseE3 {
                 try peripheralManager.write(GetGlucoseLogPacket(index: index))
             }
 
-            // Pagination aborted: deliver nothing so the read cursor does not
-            // advance and the next heartbeat retries the whole window.
+            // Pagination aborted: deliver nothing so the read cursor does not advance and the next heartbeat retries the whole window.
             guard completed else {
                 return nil
             }
 
-            // De-duplicate by timestamp: a repeated page would deliver the
-            // same reading twice.
+            // De-duplicate by timestamp: a repeated page would deliver the same reading twice.
             var seenDatetimes = Set<Date>()
             var samples = glucoseHistory
                 .filter { $0.datetime > lastGlucoseTimestamp && $0.datetime != mostRecentGlucose.datetime }
@@ -73,10 +71,7 @@ extension EversenseE3 {
         }
     }
 
-    /// Reads the glucose log pages one at a time, retrying a failing page
-    /// once. If it still fails, pagination stops and `completed == false`
-    /// tells the caller to retry the whole window instead of silently
-    /// dropping the pages already read.
+    /// Reads the glucose log pages one at a time, retrying a failing page once. If it still fails, pagination stops and `completed == false` tells the caller to retry the whole window instead of silently dropping the pages already read.
     static func readGlucoseLogPages(
         from: UInt32,
         to: UInt32,
@@ -315,9 +310,7 @@ extension EversenseE3 {
                 $0.signalStrengthRaw = rawSignalStrength.rawValue
             }
 
-            // Alarm side effects fire only once the sync has been applied; a
-            // failure after this point must not raise alarms for an incomplete
-            // sync. The alarms are re-read on the next sync.
+            // Alarm side effects fire only once the sync has been applied; a failure after this point must not raise alarms for an incomplete sync. The alarms are re-read on the next sync.
             cgmManager.handleAlarm(alarms: glucoseAlarmsStatus.alarms)
 
             logger.info("[E3] Sync completed - timestamp: \(Date.now)")

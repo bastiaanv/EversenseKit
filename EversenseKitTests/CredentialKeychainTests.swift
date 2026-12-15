@@ -233,8 +233,6 @@ struct CredentialKeychainTests {
         }
     }
 
-    // MARK: - Deletion
-
     @Test func removeStoredCredentialsClearsTheKeychainItem() throws {
         let store = FakeCredentialStore()
         store.stored = Credentials(username: "user@example.com", password: "p")
@@ -255,7 +253,6 @@ struct CredentialKeychainTests {
         // delete() must never be blocked by a failed removal.
         EversenseCGMManager.removeStoredCredentials(keychain: store)
 
-        // The failed write left the item untouched.
         #expect(store.stored != nil)
     }
 

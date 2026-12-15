@@ -158,9 +158,7 @@ extension Eversense365 {
                 $0.repeatHighTimeout = patientSettings.repeatHighTimeout
             }
 
-            // Alarm side effects fire only once the sync has been applied; a
-            // failure after this point must not raise alarms for an incomplete
-            // sync. The alarms are re-read on the next sync.
+            // Alarm side effects fire only once the sync has been applied; a failure after this point must not raise alarms for an incomplete sync. The alarms are re-read on the next sync.
             cgmManager.handleAlarm(alarms: activeAlarms.alarms)
 
             if cgmManager.state.shouldUploadToEversenseDMS {

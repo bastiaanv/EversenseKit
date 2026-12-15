@@ -24,8 +24,7 @@ public class EversenseCGMManager: CGMManager {
     }
 
     let logger = EversenseLogger(category: "CGMManager")
-    /// Used by the static credential helpers so they can log without a live
-    /// instance.
+    /// Used by the static credential helpers so they can log without a live instance.
     private static let staticLogger = EversenseLogger(category: "CGMManager")
     internal let bluetoothManager: BluetoothManager
     /// The credential store of record. Typed as the protocol so tests can
@@ -139,8 +138,7 @@ public class EversenseCGMManager: CGMManager {
     /// Serializes all CGM BLE operations so two heartbeats can never run at the same time.
     private let operationQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.operationQueue")
     var isUploadingDMS = false
-    /// The in-flight DMS upload, so teardown (or a superseding read) can
-    /// cancel it. Guarded by `dmsQueue`.
+    /// The in-flight DMS upload, so teardown (or a superseding read) can cancel it. Guarded by `dmsQueue`.
     private var dmsUploadTask: Task<Void, Never>?
 
     public let managerIdentifier: String = "EversenseCGMManager"
@@ -223,9 +221,7 @@ public class EversenseCGMManager: CGMManager {
         return merged.hasSecrets ? merged : nil
     }
 
-    /// Removes the keychain credential item so credentials do not outlive the
-    /// manager. Static for the same reason as `migratePlaintextCredentials`:
-    /// tests cannot construct a live manager.
+    /// Removes the keychain credential item so credentials do not outlive the manager. Static for the same reason as `migratePlaintextCredentials`: tests cannot construct a live manager.
     static func removeStoredCredentials(keychain: any EversenseCredentialStoring) {
         do {
             try keychain.setEversenseCredentials(credentials: nil)
@@ -242,8 +238,7 @@ public class EversenseCGMManager: CGMManager {
             $0.peripheralIdentifier = nil
         }
 
-        // Cancel the in-flight DMS upload; queued data stays queued and is
-        // retried once the manager is paired again.
+        // Cancel the in-flight DMS upload; queued data stays queued and is retried once the manager is paired again.
         dmsQueue.sync {
             dmsUploadTask?.cancel()
             dmsUploadTask = nil
@@ -283,8 +278,7 @@ public class EversenseCGMManager: CGMManager {
 
     public func delete() async {
         cleanup()
-        // The keychain item outlives the manager: remove it so credentials do
-        // not linger after the user deletes the CGM.
+        // The keychain item outlives the manager: remove it so credentials do not linger after the user deletes the CGM.
         Self.removeStoredCredentials(keychain: keychain)
         await cgmManagerDelegate?.cgmManagerWantsDeletion(self)
     }
@@ -361,9 +355,7 @@ extension EversenseCGMManager {
             return
         }
 
-        // Queue before the read cursor advances below: a crash or suspension
-        // in between can never strand read-but-unqueued data, and dedup keeps
-        // a re-read from duplicating the queue.
+        // Queue before the read cursor advances below: a crash or suspension in between can never strand read-but-unqueued data, and dedup keeps a re-read from duplicating the queue.
         if self.state.shouldUploadToEversenseDMS {
             self.enqueueForDMS(samples)
 
@@ -372,8 +364,7 @@ extension EversenseCGMManager {
                 await self.uploadToDMS(currentGlucose: currentGlucose)
             }
             self.dmsQueue.sync {
-                // A superseding read cancels the previous upload; its data
-                // stays queued and is retried.
+                // A superseding read cancels the previous upload; its data stays queued and is retried.
                 self.dmsUploadTask?.cancel()
                 self.dmsUploadTask = task
             }
@@ -407,8 +398,7 @@ extension EversenseCGMManager {
 
             delegate.cgmManager(self, hasNew: .newData(newData))
 
-            // One snapshot: the guard, the event and the bookkeeping must
-            // agree on the sensor being reported.
+            // One snapshot: the guard, the event and the bookkeeping must agree on the sensor being reported.
             let state = self.state
             let sensorID = state.sensorId.hexString()
             if !state.sensorId.isEmpty, state.sensorStartReportedFor != sensorID {
@@ -506,8 +496,7 @@ extension EversenseCGMManager {
         _ lastGlucoseTimestamp: Date,
         fullSync: Bool = true
     ) -> [CGMReading]? {
-        // `lastReadTimestamp` is the single BLE read cursor; the migration
-        // fallbacks are resolved when the state is decoded.
+        // `lastReadTimestamp` is the single BLE read cursor; the migration fallbacks are resolved when the state is decoded.
         let readFrom = state.lastReadTimestamp ?? lastGlucoseTimestamp
 
         if !state.is365 {
