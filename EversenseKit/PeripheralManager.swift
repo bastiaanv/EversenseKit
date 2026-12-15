@@ -420,13 +420,23 @@ extension PeripheralManager: CBPeripheralDelegate {
 
     // E3 (id 128) and 365 (id 255) error responses share the same shape; the ids are
     // exclusive to each family. Returns true when this packet was an error response.
-    private func handleErrorResponse(id: UInt8, handler: (Data) -> Void, data: Data) -> Bool {
+    private func handleErrorResponse(id: UInt8, handler: (Data) -> TransmitterError, data: Data) -> Bool {
         guard data[0] == id else {
             return false
         }
 
-        handler(data)
-        _ = signalPendingWrite()
+        let error = handler(data)
+
+        // Fail the pending write with the parsed error instead of letting it
+        // surface as a timeout; an unsolicited error is simply logged by the
+        // handler and dropped.
+        writeLock.lock()
+        writeResponse = .failure(error)
+        let stream = writeQueue
+        writeQueue = nil
+        writeLock.unlock()
+
+        stream?.leave()
         return true
     }
 
@@ -449,6 +459,25 @@ extension PeripheralManager: CBPeripheralDelegate {
                     "Received invalid response, invalid response code or checksum failed - data: \(actualData.hexString())",
                     type: .receive
                 )
+
+            // Fail the pending write with a typed error instead of letting it
+            // surface as a timeout — but only when the packet carries the
+            // pending request's response type (a bad response id or checksum).
+            // A packet of any other type is an unsolicited push: leave the
+            // write waiting for its real response, as before.
+            guard actualData.first == activePacket.responseType else {
+                return
+            }
+
+            writeLock.lock()
+            let stream = writeQueue
+            writeQueue = nil
+            if stream != nil {
+                writeResponse = .failure(TransmitterError.invalidResponse(receivedLength: actualData.count))
+            }
+            writeLock.unlock()
+
+            stream?.leave()
             return
         }
 

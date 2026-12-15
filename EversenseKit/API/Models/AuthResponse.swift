@@ -21,4 +21,14 @@ struct AuthResponse: Codable {
     let tokenType: String
     let expires: String
     let lastLogin: String
+
+    /// The instant the access token expires. Nil when the server sent a
+    /// non-positive `expires_in`, which would already be expired and must not
+    /// be stored or used.
+    var tokenExpiration: Date? {
+        guard expiresIn > 0 else {
+            return nil
+        }
+        return Date.now.addingTimeInterval(.seconds(Double(expiresIn)))
+    }
 }

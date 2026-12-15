@@ -50,9 +50,17 @@ class DMSSettingsViewModel: ObservableObject {
 
     func updateFollowers() {
         Task {
-            let result = await DMSApi.updateFollowers(cgmManager: cgmManager)
-            await MainActor.run {
-                self.eversenseNowUsers = result
+            do {
+                let result = try await DMSApi.updateFollowers(cgmManager: cgmManager)
+                await MainActor.run {
+                    self.error = ""
+                    self.eversenseNowUsers = result
+                }
+            } catch {
+                await MainActor.run {
+                    // A failed fetch must not look like "no followers".
+                    self.error = error.localizedDescription
+                }
             }
         }
     }
@@ -87,17 +95,32 @@ class DMSSettingsViewModel: ObservableObject {
         }
 
         Task {
-            await DMSApi.removeFollower(cgmManager: cgmManager, email: follower.FollowerEmail)
-            let result = await DMSApi.updateFollowers(cgmManager: cgmManager)
+            do {
+                try await DMSApi.removeFollower(cgmManager: cgmManager, email: follower.FollowerEmail)
+                let result = try await DMSApi.updateFollowers(cgmManager: cgmManager)
 
-            await MainActor.run {
-                self.eversenseNowUsers = result
+                await MainActor.run {
+                    self.error = ""
+                    self.eversenseNowUsers = result
+                }
+            } catch {
+                await MainActor.run {
+                    self.error = error.localizedDescription
+                }
             }
         }
     }
 
     func save() {
-        cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
+        do {
+            try cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
+        } catch {
+            // Surface the failure: the settings below would otherwise persist
+            // while the credentials never made it into the keychain.
+            self.error = "Failed to save credentials: \(error.localizedDescription)"
+            return
+        }
+
         cgmManager.updateState {
             $0.shouldUploadToEversenseDMS = enabled
             $0.apiZone = apiZone
