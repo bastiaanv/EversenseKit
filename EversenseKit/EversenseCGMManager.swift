@@ -27,6 +27,8 @@ public class EversenseCGMManager: CGMManager {
     internal let keychain = KeychainManager()
 
     private var _state: EversenseCGMState
+    /// Project-wide lock order (never reversed): `dmsQueue`, `BluetoothManager.stateLock` and
+    /// `DMSApi.tokenRefreshLock` all nest into `stateLock`, which is never held while calling out.
     private let stateLock = NSRecursiveLock()
 
     public var state: EversenseCGMState {
@@ -44,8 +46,10 @@ public class EversenseCGMManager: CGMManager {
 
     public func updateState(_ body: (inout EversenseCGMState) -> Void) {
         stateLock.lock()
-        defer { stateLock.unlock() }
         body(&_state)
+        stateLock.unlock()
+
+        // Notified outside the lock: observers may call back into the manager or wait on other queues.
         notifyStateDidChange()
     }
 

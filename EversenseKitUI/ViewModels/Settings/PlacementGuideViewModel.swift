@@ -5,7 +5,15 @@ class PlacementGuideViewModel: ObservableObject {
     @Published var strengthRaw: UInt16 = 0
     @Published var lastUpdate = ""
 
-    private var running = true
+    /// Guards `running`: the polling loop blocks (Thread.sleep) for its whole lifetime, so a stop enqueued on the same queue would never be observed.
+    private let runningLock = NSLock()
+    private var _running = true
+
+    private var running: Bool {
+        runningLock.lock()
+        defer { runningLock.unlock() }
+        return _running
+    }
 
     private let dateFormatter = {
         let formatter = DateFormatter()
@@ -32,7 +40,9 @@ class PlacementGuideViewModel: ObservableObject {
     }
 
     public func stop() {
-        running = false
+        runningLock.lock()
+        defer { runningLock.unlock() }
+        _running = false
     }
 
     private func updateSignalStrength(cgmManager: EversenseCGMManager) {

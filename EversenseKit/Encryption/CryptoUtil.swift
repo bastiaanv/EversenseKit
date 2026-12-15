@@ -15,6 +15,9 @@ class CryptoUtil {
     private var salt: Data?
     private var sessionKey: SymmetricKey?
 
+    /// Concurrent `encrypt` calls must never share a CCM nonce; the nonce is derived from `messageCount`.
+    private let cryptoLock = NSLock()
+
     func generateSession(fleetKey: String) -> (SymmetricKey, Data)? {
         guard let publicKey = getPublicKey() else {
             return nil
@@ -28,15 +31,22 @@ class CryptoUtil {
             return nil
         }
 
-        let salt = Data.randomSecure(length: 8)
+        let salt: Data
+        do {
+            salt = try Data.randomSecure(length: 8)
+        } catch {
+            logger.error("[generateSession] Failed to generate salt: \(error)")
+            return nil
+        }
+
         let sessionKey = deriveSessionKey(sharedSecret: sharedSecret, salt: salt)
         return (sessionKey, salt)
     }
 
-    func generateKeyPair() -> (Data, Data, Data) {
+    func generateKeyPair() throws -> (Data, Data, Data) {
         let privateKey = P256.KeyAgreement.PrivateKey()
         let publicKey = privateKey.publicKey
-        let clientId = Data.randomSecure(length: 32)
+        let clientId = try Data.randomSecure(length: 32)
 
         return (privateKey.derRepresentation, publicKey.derRepresentation, clientId)
     }
@@ -44,7 +54,7 @@ class CryptoUtil {
     func generateEphem(privateKey pKeyData: Data) throws -> (Data, Data, Data, Data) {
         let ephemPrivateKey = P256.KeyAgreement.PrivateKey()
         let ephemPublicKey = Data(ephemPrivateKey.publicKey.derRepresentation)
-        let salt = Data.randomSecure(length: 8)
+        let salt = try Data.randomSecure(length: 8)
 
         let privateKey = try P256.Signing.PrivateKey(derRepresentation: pKeyData)
         var data = Data(ephemPublicKey.subdata(in: 27 ..< ephemPublicKey.count))
@@ -61,34 +71,40 @@ class CryptoUtil {
     }
 
     func generateSessionKey(sessionPublicKey: Data, privateKey: Data, salt: Data) throws {
-        messageCount = 1
-        self.salt = salt
-
         let publicKey = try P256.KeyAgreement.PublicKey(rawRepresentation: sessionPublicKey)
         let privateKey = try P256.KeyAgreement.PrivateKey(derRepresentation: privateKey)
         let secret = try privateKey.sharedSecretFromKeyAgreement(with: publicKey)
 
+        cryptoLock.lock()
+        defer { cryptoLock.unlock() }
+        messageCount = 1
+        self.salt = salt
         sessionKey = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: salt, outputByteCount: 16)
     }
 
     func encrypt(data: Data) -> Data {
+        // Reserve the nonce under the lock, then encrypt outside it so a slow AES-CCM run cannot block the counter.
+        cryptoLock.lock()
         guard let sessionKey = sessionKey else {
+            cryptoLock.unlock()
             logger.error("[encrypt] No sessionKey stored...")
             return Data()
         }
 
         guard let salt = salt else {
+            cryptoLock.unlock()
             logger.error("[encrypt] No salt stored...")
             return Data()
         }
 
-        do {
-            let i = Int64(messageCount) & 0x3FFF
-            messageCount += 1
-            if messageCount == 0x3FFF {
-                messageCount = 1
-            }
+        let i = Int64(messageCount) & 0x3FFF
+        messageCount += 1
+        if messageCount == 0x3FFF {
+            messageCount = 1
+        }
+        cryptoLock.unlock()
 
+        do {
             let s = BinaryOperations.dataFrom16Bits(value: UInt16(i) << 2)
 
             let ccm = try AESCCM(
@@ -116,20 +132,29 @@ class CryptoUtil {
             return Data()
         }
 
+        cryptoLock.lock()
         guard let sessionKey = sessionKey else {
+            cryptoLock.unlock()
             logger.error("[decrypt] No sessionKey stored...")
             return Data()
         }
 
         guard let salt = salt else {
+            cryptoLock.unlock()
             logger.error("[decrypt] No salt stored...")
             return Data()
         }
+        cryptoLock.unlock()
 
         do {
             let cipherText = Data(data.subdata(in: 2 ..< data.count))
             let prefix = Data(data.subdata(in: 0 ..< 2))
-            let i = (prefix.toInt64() >> 2) & 0x3FFF
+            guard let prefixValue = prefix.toInt64() else {
+                logger.error("[decrypt] Invalid prefix size: \(prefix.count)")
+                return Data()
+            }
+
+            let i = (prefixValue >> 2) & 0x3FFF
 
             let ccm = try AESCCM(
                 key: sessionKey.withUnsafeBytes { Array($0) },
