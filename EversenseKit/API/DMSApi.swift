@@ -226,7 +226,7 @@ enum DMSApi {
                     ("eventDate", .string(dateFormatter.string(from: calibration.datetime))),
                     ("value", .int(Int(calibration.glucoseInMgDl))),
                     ("eventTypeId", .int(10)),
-                    ("flags", .int(0)),            // TODO: app uses stored event custom field; iOS has no equivalent — 0 is the non-null default
+                    ("flags", .int(0)),            // app sends a stored event custom field; iOS has no equivalent, so 0 as the non-null default
                     ("meterIdentifier", .int(0))   // fixed 0 in app
                 ]
             }
@@ -264,7 +264,7 @@ enum DMSApi {
                     cgmManager: cgmManager,
                     method: "POST",
                     url: alertURL,
-                    body: ecmsBody(arrayKey: "alertData", items: chunk, transmitterId: transmitterId),
+                    body: ecmsBody(arrayKey: "alertData", items: chunk, transmitterId: transmitterId, sensorId: cgmManager.state.sensorId),
                     ecmsEnvelope: true
                 )
                 if !result.isSuccess {
@@ -369,7 +369,7 @@ enum DMSApi {
                     cgmManager: cgmManager,
                     ecmsUrl: ecmsUrl,
                     endpoint: "PostBatteryLogs",
-                    body: ecmsBody(arrayKey: "batteryLogs", items: chunk, transmitterId: transmitterId)
+                    body: ecmsBody(arrayKey: "batteryLogs", items: chunk, transmitterId: transmitterId, sensorId: cgmManager.state.sensorId)
                 )
                 if !result.isSuccess {
                     return result
@@ -439,7 +439,7 @@ enum DMSApi {
                     cgmManager: cgmManager,
                     ecmsUrl: ecmsUrl,
                     endpoint: "PostEssentialLogs",
-                    body: ecmsBody(arrayKey: "essentialLogs", items: chunk, transmitterId: transmitterId)
+                    body: ecmsBody(arrayKey: "essentialLogs", items: chunk, transmitterId: transmitterId, sensorId: cgmManager.state.sensorId)
                 )
                 if !result.isSuccess {
                     return result
@@ -513,7 +513,7 @@ enum DMSApi {
                     cgmManager: cgmManager,
                     ecmsUrl: ecmsUrl,
                     endpoint: "PostAlgorithmLogs",
-                    body: ecmsBody(arrayKey: "algorithmLogs", items: chunk, transmitterId: transmitterId)
+                    body: ecmsBody(arrayKey: "algorithmLogs", items: chunk, transmitterId: transmitterId, sensorId: cgmManager.state.sensorId)
                 )
                 if !result.isSuccess {
                     return result
@@ -569,12 +569,12 @@ enum DMSApi {
     }
 
     // Assembles an ECMS wrapper body; the item serialization is produced once and reused for both the wire body and mD5Hash.
-    private static func ecmsBody(arrayKey: String, items: [[ECMSCanonicalField]], transmitterId: String) -> Data {
+    private static func ecmsBody(arrayKey: String, items: [[ECMSCanonicalField]], transmitterId: String, sensorId: Data) -> Data {
         let itemsJSON = ECMSCanonicalJSON.arrayString(items)
         let md5Hash = ECMSCanonicalJSON.md5Hex(itemsJSON)
 
-        // TODO: sensorSNo omitted — state.sensorId is binary Data, not a sensor serial.
         var json = "{\(ECMSCanonicalJSON.quotedString(arrayKey)):\(itemsJSON)"
+        json += ",\"sensorSNo\":\(ECMSCanonicalJSON.quotedString(romeSensorId(sensorId)))"
         json += ",\"transmitterSNo\":\(ECMSCanonicalJSON.quotedString(transmitterId))"
         json += ",\"mD5Hash\":\"\(md5Hash)\"}"
 
