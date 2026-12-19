@@ -123,6 +123,9 @@ extension Eversense365 {
                 $0.batteryPercentage = sensorInformation.batteryLevel
                 $0.version = sensorInformation.version
                 $0.extVersion = sensorInformation.extVersion
+                $0.transmitterModelNumber = sensorInformation.modelNumber
+                $0.algorithmParameterFormatVersion = sensorInformation.algorithmParameterFormatVersion
+                $0.transmitterOperationStart = sensorInformation.operationStartDate
                 $0.communicationProtocol = sensorInformation.communicationProtocolVersion
                 $0.activatedAt = sensorInformation.insertionDate
                 $0.expiresAt = sensorInformation.insertionDate.addingTimeInterval(.days(365))
@@ -135,6 +138,8 @@ extension Eversense365 {
                 $0.calibrationMode = calibrationInfo.calibrationMode
                 $0.lastCalibration = calibrationInfo.lastCalibration
                 $0.nextCalibration = calibrationInfo.nextCalibration
+                $0.calibrationPhaseStart = calibrationInfo.phaseStart
+                $0.dmsCalibrationPhase = calibrationInfo.dmsPhaseName
 
                 $0.vibrateMode = patientSettings.vibrateMode
                 $0.lowGlucoseAlarmInMgDl = patientSettings.lowGlucoseAlarmInMgDl

@@ -6,6 +6,8 @@ extension Eversense365 {
         let countCalibrations: UInt8
         let nextCalibration: Date
         let lastCalibration: Date
+        let phaseStart: Date?
+        let dmsPhaseName: String
 
         init(
             currentPhase: CalibrationPhase,
@@ -13,7 +15,9 @@ extension Eversense365 {
             calibrationMode: CalibrationMode,
             countCalibrations: UInt8,
             nextCalibration: Date,
-            lastCalibration: Date
+            lastCalibration: Date,
+            phaseStart: Date?,
+            dmsPhaseName: String
         ) {
             self.currentPhase = currentPhase
             self.calibrationReadiness = calibrationReadiness
@@ -21,6 +25,8 @@ extension Eversense365 {
             self.countCalibrations = countCalibrations
             self.nextCalibration = nextCalibration
             self.lastCalibration = lastCalibration
+            self.phaseStart = phaseStart
+            self.dmsPhaseName = dmsPhaseName
         }
     }
 
@@ -54,7 +60,9 @@ extension Eversense365 {
         /// 00 00 -> Minutes until next calibration
         /// 00 00 00 00 00 00 00 00 -> Last calibration datetime
         func parseResponse(data: Data) -> Eversense365.GetCalibrationInfoResponse {
-            GetCalibrationInfoResponse(
+            let phaseStart = data.subdata(in: Offset.START_CURRENT_PHASE_START ..< Offset.START_CURRENT_PHASE_END)
+
+            return GetCalibrationInfoResponse(
                 currentPhase: CalibrationPhase.from365(rawValue: data[Offset.CURRENT_CALIBRATION_PHASE]),
                 calibrationReadiness: CalibrationReadiness(rawValue: data[Offset.READY_FOR_CALIBRATIONS]) ?? .Unknown,
                 calibrationMode: CalibrationMode.from365(rawValue: data[Offset.CALIBRATIONS_PER_DAY]),
@@ -67,7 +75,30 @@ extension Eversense365 {
                     data: data
                         .subdata(in: Offset.LAST_CALIBRATION_DATETIME_START ..< Offset.LAST_CALIBRATION_DATETIME_END)
                 ),
+                phaseStart: phaseStart.toInt64() / 1024 == 0 ? nil : Date.fromUnix2000(data: phaseStart),
+                dmsPhaseName: Self.dmsPhaseName(
+                    phase: data[Offset.CURRENT_CALIBRATION_PHASE],
+                    calibrationsPerDay: data[Offset.CALIBRATIONS_PER_DAY]
+                )
             )
+        }
+
+        private static func dmsPhaseName(phase: UInt8, calibrationsPerDay: UInt8) -> String {
+            switch phase {
+            case 0: return "Unknown"
+            case 1: return "Warm Up"
+            case 2: return "Initialization"
+            case 3:
+                switch calibrationsPerDay {
+                case 0: return "1 Daily Calibration"
+                case 1: return "1 Weekly Calibration"
+                default: return "Daily Calibration"
+                }
+            case 4: return "Suspicious Fingerstick"
+            case 5: return "Dropout"
+            case 6: return "Debug/Test"
+            default: return "Not Available"
+            }
         }
 
         enum Offset {

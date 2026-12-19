@@ -189,8 +189,6 @@ enum DMSApi {
             return .other("version is nil")
         }
 
-        let sensorId = cgmManager.state.sensorId.base64EncodedString()
-
         var lastGlucoseRecordNumber: Int?
         var lastCalibrationRecordNumber: Int?
 
@@ -279,15 +277,25 @@ enum DMSApi {
             cgmManager: cgmManager,
             method: "PUT",
             url: transmitterInfoURL,
-            body: UploadTransmitterInfoRequest(
-                TransmitterInfoData: [
-                    UploadTransmitterInfoRequest.TransmitterInfoEntry(
-                        deviceType: "SMSIMeter",
-                        deviceName: "Senseonics Transmitter",
-                        deviceID: transmitterId,
-                        FWVersion: version
-                    )
-                ]
+            body: ECMSTransmitterInfoUpsertRequest(
+                transmitterInfoData: .init(
+                    algorithmParameterFormatVersion: cgmManager.state.algorithmParameterFormatVersion ?? 0,
+                    currentCalibrationPhase: cgmManager.state.dmsCalibrationPhase
+                        ?? Self.calibrationPhaseName(cgmManager.state.calibrationPhase),
+                    isActive: true,
+                    lastFaultCritical: "",
+                    samplingInterval: 300,
+                    startCalibrationPhaseDt: cgmManager.state.calibrationPhaseStart.map { dateFormatter.string(from: $0) }
+                        ?? Self.invalidGMTDate,
+                    transmitterAddress: "",
+                    transmitterModelNo: cgmManager.state.transmitterModelNumber ?? "",
+                    transmitterName: cgmManager.state.bleNameString ?? "",
+                    transmitterOperationStartDate: cgmManager.state.transmitterOperationStart
+                        .map { dateFormatter.string(from: $0) },
+                    transmitterSNo: transmitterId,
+                    transmitterVersionExtnNo: "",
+                    transmitterVersionNo: version
+                )
             ),
             ecmsEnvelope: true
         )
@@ -295,17 +303,21 @@ enum DMSApi {
             return transmitterInfoResult
         }
 
+        let sensorSNo = Self.romeSensorId(cgmManager.state.sensorId)
+        let activatedAt = cgmManager.state.activatedAt
         let sensorInfoResult = await doUploadRequest(
             cgmManager: cgmManager,
             method: "PUT",
             url: sensorInfoURL,
-            body: UploadSensorInfoRequest(
-                SensorInfoData: [
-                    UploadSensorInfoRequest.SensorInfoEntry(
-                        SensorId: sensorId,
-                        AlgorithmVersion: cgmManager.state.is365 ? "10" : "1"
-                    )
-                ]
+            body: ECMSSensorInfoUpsertRequest(
+                sensorInfoData: .init(
+                    linkedSensorId: sensorSNo,
+                    isActive: true,
+                    sensorSNo: sensorSNo,
+                    insertionDateTime: activatedAt == .distantPast ? Self.invalidGMTDate : dateFormatter.string(from: activatedAt),
+                    unlinkedSensorId: "",
+                    timeZoneInfo: Self.generateLocaleTimezone()
+                )
             ),
             ecmsEnvelope: true
         )
@@ -886,6 +898,27 @@ enum DMSApi {
         } catch {
             logger.error("Failed to re-authenticate: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    private static let invalidGMTDate = "2000-01-01T00:00:00"
+
+    private static func romeSensorId(_ sensorId: Data) -> String {
+        guard sensorId.count == 8, sensorId.contains(where: { $0 != 0 }) else {
+            return "0000000000000000"
+        }
+        return sensorId.map { String(format: "%02X", $0) }.joined()
+    }
+
+    private static func calibrationPhaseName(_ phase: CalibrationPhase) -> String {
+        switch phase {
+        case .WARM_UP: return "Warm Up"
+        case .DAILY_CALIBRATION: return "Daily Calibration"
+        case .INITIALIZATION: return "Initialization"
+        case .SUSPICIOUS: return "Suspicious Fingerstick"
+        case .UNKNOWN: return "Unknown"
+        case .DEBUG: return "Debug/Test"
+        case .DROPOUT: return "Dropout"
         }
     }
 

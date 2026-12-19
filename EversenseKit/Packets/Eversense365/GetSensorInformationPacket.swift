@@ -11,6 +11,9 @@ extension Eversense365 {
         let sensorIdLength: Int
         let sensorId: Data
         let communicationProtocolVersion: Double
+        let modelNumber: String
+        let algorithmParameterFormatVersion: Int
+        let operationStartDate: Date?
 
         init(
             serialNumber: String,
@@ -23,7 +26,10 @@ extension Eversense365 {
             extVersion: String,
             sensorIdLength: Int,
             sensorId: Data,
-            communicationProtocolVersion: Double
+            communicationProtocolVersion: Double,
+            modelNumber: String,
+            algorithmParameterFormatVersion: Int,
+            operationStartDate: Date?
         ) {
             self.serialNumber = serialNumber
             self.transmitterName = transmitterName
@@ -36,6 +42,9 @@ extension Eversense365 {
             self.sensorIdLength = sensorIdLength
             self.sensorId = sensorId
             self.communicationProtocolVersion = communicationProtocolVersion
+            self.modelNumber = modelNumber
+            self.algorithmParameterFormatVersion = algorithmParameterFormatVersion
+            self.operationStartDate = operationStartDate
         }
     }
 
@@ -84,6 +93,9 @@ extension Eversense365 {
         func parseResponse(data: Data) -> Eversense365.GetSensorInformationResponse {
             let sensorIdLen = Int(data[Offset.SENSOR_ID_LEN_START])
             let doubleSensorIdLen = sensorIdLen * 2
+            let operationStart = data.subdata(
+                in: Offset.OPERATION_START_DATE_START + doubleSensorIdLen ..< Offset.OPERATION_START_DATE_END + doubleSensorIdLen
+            )
 
             return GetSensorInformationResponse(
                 serialNumber: data
@@ -117,7 +129,11 @@ extension Eversense365 {
                 sensorId: Data(data.subdata(in: Offset.SENSOR_ID_START ..< Offset.SENSOR_ID_END + sensorIdLen - 2).reversed()),
                 communicationProtocolVersion: Double(
                     data.subdata(in: Offset.COMM_VERSION_START ..< Offset.COMM_VERSION_END).toUtf8String()
-                ) ?? 0
+                ) ?? 0,
+                modelNumber: String(data.subdata(in: Offset.TRANSMITTER_MODEL_START ..< Offset.TRANSMITTER_MODEL_END).toUInt64()),
+                algorithmParameterFormatVersion: Int(data[Offset.GLUCOSE_ALGORITHM_MAJOR_START]) * 10 +
+                    Int(data[Offset.GLUCOSE_ALGORITHM_MINOR_START]),
+                operationStartDate: operationStart.toInt64() / 1024 == 0 ? nil : Date.fromUnix2000(data: operationStart)
             )
         }
 
