@@ -265,6 +265,7 @@ extension EversenseCGMManager {
             state.recentGlucoseDateTime = currentGlucose.datetime
             state.recentGlucoseTrend = currentGlucose.trend ?? .flat
             state.lastReadTimestamp = max(
+                state.lastReadTimestamp ?? .distantPast,
                 currentGlucose.datetime,
                 samples.map(\.datetime).max() ?? currentGlucose.datetime
             )
@@ -282,6 +283,7 @@ extension EversenseCGMManager {
                     value: sample.glucoseInMgDl,
                     trend: sample.trend,
                     dateTime: sample.datetime,
+                    isBelowRange: sample.isBelowRange,
                     isBackfill: index < samples.count - 1 || Date.now.timeIntervalSince(sample.datetime) > .minutes(10)
                 )
             }
@@ -303,13 +305,15 @@ extension EversenseCGMManager {
             }
         }
 
-        if self.state.shouldUploadToEversenseDMS {
+        // Below-range readings stand in for records without a value; Eversense gets only measured values
+        let measured = samples.filter { !$0.isBelowRange }
+        if self.state.shouldUploadToEversenseDMS, let currentMeasured = measured.last {
             // Queue the freshly-read history before any network work, so a failed or
             // suspended upload can never discard data that was successfully read.
-            self.enqueueForDMS(samples)
+            self.enqueueForDMS(measured)
 
             Task {
-                await self.uploadToDMS(currentGlucose: currentGlucose)
+                await self.uploadToDMS(currentGlucose: currentMeasured)
             }
         }
     }
@@ -425,7 +429,7 @@ extension EversenseCGMManager {
 
             if state.shouldUploadToEversenseDMS {
                 dmsQueue.sync {
-                    self.updateState { $0.essentailLogsToUpload.append(contentsOf: samples) }
+                    self.updateState { $0.essentailLogsToUpload.append(contentsOf: samples.filter { !$0.isBelowRange }) }
                 }
             }
 
