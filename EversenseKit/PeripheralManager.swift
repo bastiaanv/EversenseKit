@@ -321,15 +321,33 @@ extension PeripheralManager: CBPeripheralDelegate {
             "[365] Got keep alive message - mostRecentGlucoseDatetime: \(response.mostRecenteGlucoseDatetime)",
             type: .receive
         )
-        if response.mostRecenteGlucoseDatetime > (cgmManager.state.recentGlucoseDateTime ?? .distantPast) {
+        let lastRead = max(cgmManager.state.recentGlucoseDateTime ?? .distantPast, cgmManager.state.lastReadTimestamp ?? .distantPast)
+        if response.mostRecenteGlucoseDatetime > lastRead {
             cgmManager.heartbeathOperation()
         }
 
         return true
     }
 
-    // 365 alarm-with-data. Returns true when the packet was handled.
+    // 365 alarm pushes. Returns true when the packet was handled.
     private func handleAlarm(_ data: Data) -> Bool {
+        if PacketFraming.matchesNotification(data, pushId: .Alarm) {
+            // 44 01 <alarm code> ..., e.g. 44 01 41 for GeneralGlucoseSuspended
+            guard data.count >= 3, let code = Alarm(rawValue: data[2]), code != .unknown else {
+                logger.warning("[365] Received unknown alarm: \(data.hexString())", type: .receive)
+                return true
+            }
+            let alarm = ActiveAlarm(
+                code: code,
+                datetime: Date.now,
+                glucoseInMgDl: cgmManager.state.recentGlucoseInMgDl ?? 0,
+                flag: 0,
+                priority: 0
+            )
+            cgmManager.handleAlarm(alarms: EversenseCGMManager.alarms(afterPush: alarm, current: cgmManager.state.activeAlarms))
+            return true
+        }
+
         guard PacketFraming.matchesNotification(data, pushId: .AlarmWithData) else {
             return false
         }

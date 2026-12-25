@@ -28,17 +28,16 @@ extension Eversense365 {
             let historyResponse: GetGlucoseLogValuesResponse = try peripheralManager
                 .write(GetGlucoseLogValuesPacket(from: range.from, to: range.to), timeout: .seconds(15))
 
-            let samples = historyResponse.glucoseHistory
-                .filter { $0.datetime > lastGlucoseTimestamp }
-                .sorted { $0.datetime < $1.datetime }
-                .map {
-                    CGMReading(
-                        glucoseInMgDl: $0.valueInMgDl,
-                        datetime: $0.datetime,
-                        trend: $0.trend,
-                        raw: $0.raw
-                    )
-                }
+            let samples = readings(
+                from: historyResponse.glucoseHistory,
+                after: lastGlucoseTimestamp,
+                isOutOfRangeLow: cgmManager.state.activeAlarms.contains { $0.code == .SeriouslyLowAlarm }
+            )
+
+            // Records without a value are not read again
+            if let newest = historyResponse.glucoseHistory.map(\.datetime).max(), newest > lastGlucoseTimestamp {
+                cgmManager.updateState { $0.lastReadTimestamp = max($0.lastReadTimestamp ?? .distantPast, newest) }
+            }
 
             guard !samples.isEmpty else {
                 return nil
@@ -49,6 +48,39 @@ extension Eversense365 {
         } catch {
             logger.error("[365] Something went wrong during readGlucoseData: \(error)")
             return nil
+        }
+    }
+
+    static let belowRangeGlucoseInMgDl: UInt16 = 40
+
+    /// A record without a value is reported as below range only when it is the newest record, it is recent, and
+    /// the transmitter's Out of Range Low alarm is active. This is when the Eversense app shows LO; otherwise it
+    /// shows no glucose.
+    static func readings(
+        from history: [GlucoseHistoryItem],
+        after lastGlucoseTimestamp: Date,
+        isOutOfRangeLow: Bool,
+        now: Date = .now
+    ) -> [CGMReading] {
+        let records = history
+            .filter { $0.datetime > lastGlucoseTimestamp }
+            .sorted { $0.datetime < $1.datetime }
+
+        return records.enumerated().compactMap { index, record in
+            if let value = record.valueInMgDl {
+                return CGMReading(glucoseInMgDl: value, datetime: record.datetime, trend: record.trend, raw: record.raw)
+            }
+
+            guard isOutOfRangeLow, index == records.count - 1, now.timeIntervalSince(record.datetime) <= .minutes(10) else {
+                return nil
+            }
+            return CGMReading(
+                glucoseInMgDl: belowRangeGlucoseInMgDl,
+                datetime: record.datetime,
+                trend: nil,
+                raw: record.raw,
+                isBelowRange: true
+            )
         }
     }
 
