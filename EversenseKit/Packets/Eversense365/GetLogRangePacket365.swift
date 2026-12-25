@@ -43,8 +43,8 @@ extension Eversense365 {
         /// 00 00 00 00 -> To range
         func parseResponse(data: Data) -> GetLogRangeResponse {
             GetLogRangeResponse(
-                rangeFrom: UInt32(data.subdata(in: 3 ..< 7).toUInt64()),
-                rangeTo: UInt32(data.subdata(in: 7 ..< 11).toUInt64())
+                rangeFrom: UInt32(data.subdata(in: 3 ..< 7).toUInt64() ?? 0),
+                rangeTo: UInt32(data.subdata(in: 7 ..< 11).toUInt64() ?? 0)
             )
         }
     }
