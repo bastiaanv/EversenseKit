@@ -56,6 +56,11 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
             ?? lastSynced
         version = rawValue["version"] as? String
         extVersion = rawValue["extVersion"] as? String
+        transmitterModelNumber = rawValue["transmitterModelNumber"] as? String
+        algorithmParameterFormatVersion = rawValue["algorithmParameterFormatVersion"] as? Int
+        transmitterOperationStart = rawValue["transmitterOperationStart"] as? Date
+        calibrationPhaseStart = rawValue["calibrationPhaseStart"] as? Date
+        dmsCalibrationPhase = rawValue["dmsCalibrationPhase"] as? String
         transmitterId = rawValue["transmitterId"] as? String
         shouldUploadToEversenseDMS = rawValue["shouldUploadToEversenseDMS"] as? Bool ?? true
         uploadBatchSize = rawValue["uploadBatchSize"] as? Int ?? 12
@@ -194,6 +199,11 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         value["uploadBatchSize"] = uploadBatchSize
         value["version"] = version
         value["extVersion"] = extVersion
+        value["transmitterModelNumber"] = transmitterModelNumber
+        value["algorithmParameterFormatVersion"] = algorithmParameterFormatVersion
+        value["transmitterOperationStart"] = transmitterOperationStart
+        value["calibrationPhaseStart"] = calibrationPhaseStart
+        value["dmsCalibrationPhase"] = dmsCalibrationPhase
         value["transmitterId"] = transmitterId
         value["sensorId"] = sensorId
         value["communicationProtocol"] = communicationProtocol
@@ -262,6 +272,11 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
     public var lastSynced: Date?
     public var version: String?
     public var extVersion: String?
+    public var transmitterModelNumber: String?
+    public var algorithmParameterFormatVersion: Int?
+    public var transmitterOperationStart: Date?
+    public var calibrationPhaseStart: Date?
+    public var dmsCalibrationPhase: String?
     public var transmitterId: String?
     public var sensorId: Data
     public var communicationProtocol: Double
