@@ -283,7 +283,7 @@ extension EversenseCGMManager {
                     value: sample.glucoseInMgDl,
                     trend: sample.trend,
                     dateTime: sample.datetime,
-                    isBelowRange: sample.isBelowRange,
+                    condition: sample.condition,
                     isBackfill: index < samples.count - 1 || Date.now.timeIntervalSince(sample.datetime) > .minutes(10)
                 )
             }
@@ -305,13 +305,16 @@ extension EversenseCGMManager {
             }
         }
 
-        // Below-range readings stand in for records without a value; Eversense gets only measured values
-        let measured = samples.filter { !$0.isBelowRange }
-        if self.state.shouldUploadToEversenseDMS, let currentMeasured = measured.last {
+        if self.state.shouldUploadToEversenseDMS {
             // Queue the freshly-read history before any network work, so a failed or
             // suspended upload can never discard data that was successfully read.
-            self.enqueueForDMS(measured)
+            // The 365 queues its log as recorded when it reads it.
+            if !self.state.is365 {
+                self.enqueueForDMS(samples)
+            }
 
+            // LO and HI stand in for records without a value, so they are not a current value
+            let currentMeasured = samples.last { $0.condition == nil }
             Task {
                 await self.uploadToDMS(currentGlucose: currentMeasured)
             }
@@ -425,12 +428,6 @@ extension EversenseCGMManager {
                 lastGlucoseTimestamp: readFrom
             ) else {
                 return nil
-            }
-
-            if state.shouldUploadToEversenseDMS {
-                dmsQueue.sync {
-                    self.updateState { $0.essentailLogsToUpload.append(contentsOf: samples.filter { !$0.isBelowRange }) }
-                }
             }
 
             if fullSync {

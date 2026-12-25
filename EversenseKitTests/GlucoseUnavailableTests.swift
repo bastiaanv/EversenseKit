@@ -8,15 +8,15 @@ struct GlucoseUnavailableTests {
 
     private func record(minutesAgo: Double, value: UInt16?) -> Eversense365.GlucoseHistoryItem {
         Eversense365.GlucoseHistoryItem(
-            valueInMgDl: value,
+            loggedValueInMgDl: value ?? 0xFFFF,
             datetime: now.addingTimeInterval(-minutesAgo * 60),
             trend: .flat,
             raw: "0x00"
         )
     }
 
-    private func readings(_ history: [Eversense365.GlucoseHistoryItem], isOutOfRangeLow: Bool) -> [CGMReading] {
-        Eversense365.readings(from: history, after: .distantPast, isOutOfRangeLow: isOutOfRangeLow, now: now)
+    private func readings(_ history: [Eversense365.GlucoseHistoryItem], outOfRange: GlucoseCondition?) -> [CGMReading] {
+        Eversense365.readings(from: history, after: .distantPast, outOfRange: outOfRange, now: now)
     }
 
     @Test func logRecordWithoutValueIsKept() {
@@ -36,14 +36,34 @@ struct GlucoseUnavailableTests {
     }
 
     @Test func newestRecordWithoutValueIsLowDuringOutOfRangeLowAlarm() {
-        let result = readings([record(minutesAgo: 6, value: 45), record(minutesAgo: 1, value: nil)], isOutOfRangeLow: true)
+        let result = readings([record(minutesAgo: 6, value: 45), record(minutesAgo: 1, value: nil)], outOfRange: .belowRange)
 
         #expect(result.map(\.glucoseInMgDl) == [45, 40])
-        #expect(result.map(\.isBelowRange) == [false, true])
+        #expect(result.map(\.condition) == [nil, .belowRange])
     }
 
-    @Test func recordWithoutValueIsDroppedWithoutOutOfRangeLowAlarm() {
-        let result = readings([record(minutesAgo: 6, value: 45), record(minutesAgo: 1, value: nil)], isOutOfRangeLow: false)
+    @Test func newestRecordWithoutValueIsHighDuringOutOfRangeHighAlarm() {
+        let result = readings([record(minutesAgo: 6, value: 395), record(minutesAgo: 1, value: nil)], outOfRange: .aboveRange)
+
+        #expect(result.map(\.glucoseInMgDl) == [395, 400])
+        #expect(result.map(\.condition) == [nil, .aboveRange])
+    }
+
+    @Test func outOfRangeAlarmsPickTheCondition() {
+        func alarm(_ code: Alarm) -> ActiveAlarm {
+            ActiveAlarm(code: code, datetime: now, glucoseInMgDl: 0, flag: 0, priority: 0)
+        }
+        let low = alarm(.SeriouslyLowAlarm)
+        let high = alarm(.SeriouslyHighAlarm)
+        let other = alarm(.LowGlucoseAlarm)
+
+        #expect(Eversense365.outOfRangeCondition(activeAlarms: [other, low]) == .belowRange)
+        #expect(Eversense365.outOfRangeCondition(activeAlarms: [high]) == .aboveRange)
+        #expect(Eversense365.outOfRangeCondition(activeAlarms: [other]) == nil)
+    }
+
+    @Test func recordWithoutValueIsDroppedWithoutOutOfRangeAlarm() {
+        let result = readings([record(minutesAgo: 6, value: 45), record(minutesAgo: 1, value: nil)], outOfRange: nil)
 
         #expect(result.map(\.glucoseInMgDl) == [45])
     }
@@ -51,24 +71,33 @@ struct GlucoseUnavailableTests {
     @Test func olderRecordsWithoutValueAreDropped() {
         let result = readings(
             [record(minutesAgo: 11, value: nil), record(minutesAgo: 6, value: nil), record(minutesAgo: 1, value: 42)],
-            isOutOfRangeLow: true
+            outOfRange: .belowRange
         )
 
         #expect(result.map(\.glucoseInMgDl) == [42])
-        #expect(result.allSatisfy { !$0.isBelowRange })
+        #expect(result.allSatisfy { $0.condition == nil })
     }
 
     @Test func staleRecordWithoutValueIsDropped() {
-        let result = readings([record(minutesAgo: 30, value: nil)], isOutOfRangeLow: true)
+        let result = readings([record(minutesAgo: 30, value: nil)], outOfRange: .belowRange)
 
         #expect(result.isEmpty)
     }
 
-    @Test func belowRangeSurvivesStateRestore() {
-        let reading = CGMReading(glucoseInMgDl: 40, datetime: now, trend: nil, raw: "0x00", isBelowRange: true)
+    @Test func everyRecordIsLoggedForEversenseAsRecorded() {
+        let history = [record(minutesAgo: 11, value: nil), record(minutesAgo: 6, value: 45), record(minutesAgo: 1, value: nil)]
+
+        let logged = Eversense365.loggedRecords(from: history, after: now.addingTimeInterval(-10 * 60))
+
+        #expect(logged.map(\.glucoseInMgDl) == [45, 0xFFFF])
+        #expect(logged.allSatisfy { $0.condition == nil })
+    }
+
+    @Test func conditionSurvivesStateRestore() {
+        let reading = CGMReading(glucoseInMgDl: 40, datetime: now, trend: nil, raw: "0x00", condition: .belowRange)
 
         #expect(CGMReading(rawValue: reading.rawValue) == reading)
-        #expect(CGMReading(rawValue: ["glucoseInMgDl": UInt16(100), "datetime": now, "raw": "0x00"])?.isBelowRange == false)
+        #expect(CGMReading(rawValue: ["glucoseInMgDl": UInt16(100), "datetime": now, "raw": "0x00"])?.condition == nil)
     }
 
     @Test func alarmPushIsRecognized() {

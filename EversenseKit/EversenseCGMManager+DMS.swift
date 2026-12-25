@@ -36,7 +36,16 @@ extension EversenseCGMManager {
 
     /// Uploads the current value and, when a full batch is queued, the device history.
     /// The two calls are independent: a failing current-value upload must not block history.
-    func uploadToDMS(currentGlucose: CGMReading) async {
+    /// Queues 365 glucose log records as the transmitter logged them, including records without a value,
+    /// so Eversense support sees everything the transmitter recorded.
+    func enqueueLogForDMS(_ records: [CGMReading]) {
+        enqueueForDMS(records)
+        dmsQueue.sync {
+            updateState { $0.essentailLogsToUpload.append(contentsOf: records) }
+        }
+    }
+
+    func uploadToDMS(currentGlucose: CGMReading?) async {
         let shouldUpload: Bool = dmsQueue.sync {
             if isUploadingDMS {
                 return false
@@ -54,9 +63,11 @@ extension EversenseCGMManager {
         }
 
         await DMSUploadBackgroundTask.run {
-            let currentResult = await DMSApi.uploadCurrentValues(cgmManager: self, reading: currentGlucose)
-            if !currentResult.isSuccess {
-                self.logger.warning("Failed to upload current reading: \(String(describing: currentResult))")
+            if let currentGlucose {
+                let currentResult = await DMSApi.uploadCurrentValues(cgmManager: self, reading: currentGlucose)
+                if !currentResult.isSuccess {
+                    self.logger.warning("Failed to upload current reading: \(String(describing: currentResult))")
+                }
             }
 
             let (hasReportedAppValues, readings, batteryReadings, essentailLogs, rawGlucoseLogs) = self.dmsQueue.sync {

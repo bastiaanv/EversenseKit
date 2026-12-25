@@ -28,10 +28,14 @@ extension Eversense365 {
             let historyResponse: GetGlucoseLogValuesResponse = try peripheralManager
                 .write(GetGlucoseLogValuesPacket(from: range.from, to: range.to), timeout: .seconds(15))
 
+            if cgmManager.state.shouldUploadToEversenseDMS {
+                cgmManager.enqueueLogForDMS(loggedRecords(from: historyResponse.glucoseHistory, after: lastGlucoseTimestamp))
+            }
+
             let samples = readings(
                 from: historyResponse.glucoseHistory,
                 after: lastGlucoseTimestamp,
-                isOutOfRangeLow: cgmManager.state.activeAlarms.contains { $0.code == .SeriouslyLowAlarm }
+                outOfRange: outOfRangeCondition(activeAlarms: cgmManager.state.activeAlarms)
             )
 
             // Records without a value are not read again
@@ -52,34 +56,57 @@ extension Eversense365 {
     }
 
     static let belowRangeGlucoseInMgDl: UInt16 = 40
+    static let aboveRangeGlucoseInMgDl: UInt16 = 400
 
-    /// A record without a value is reported as below range only when it is the newest record, it is recent, and
-    /// the transmitter's Out of Range Low alarm is active. This is when the Eversense app shows LO; otherwise it
-    /// shows no glucose.
+    /// The Out of Range alarms are when the Eversense app shows LO or HI
+    static func outOfRangeCondition(activeAlarms: [ActiveAlarm]) -> GlucoseCondition? {
+        if activeAlarms.contains(where: { $0.code == .SeriouslyLowAlarm }) {
+            return .belowRange
+        }
+        if activeAlarms.contains(where: { $0.code == .SeriouslyHighAlarm }) {
+            return .aboveRange
+        }
+        return nil
+    }
+
+    private static func newRecords(_ history: [GlucoseHistoryItem], after lastGlucoseTimestamp: Date) -> [GlucoseHistoryItem] {
+        history
+            .filter { $0.datetime > lastGlucoseTimestamp }
+            .sorted { $0.datetime < $1.datetime }
+    }
+
+    /// Every record as the transmitter logged it, including records without a value
+    static func loggedRecords(from history: [GlucoseHistoryItem], after lastGlucoseTimestamp: Date) -> [CGMReading] {
+        newRecords(history, after: lastGlucoseTimestamp).map {
+            CGMReading(glucoseInMgDl: $0.loggedValueInMgDl, datetime: $0.datetime, trend: $0.trend, raw: $0.raw)
+        }
+    }
+
+    /// A record without a value is reported as LO or HI only when it is the newest record, it is recent, and the
+    /// transmitter's Out of Range Low or High alarm is active. This is when the Eversense app shows LO or HI;
+    /// otherwise it shows no glucose.
     static func readings(
         from history: [GlucoseHistoryItem],
         after lastGlucoseTimestamp: Date,
-        isOutOfRangeLow: Bool,
+        outOfRange: GlucoseCondition?,
         now: Date = .now
     ) -> [CGMReading] {
-        let records = history
-            .filter { $0.datetime > lastGlucoseTimestamp }
-            .sorted { $0.datetime < $1.datetime }
+        let records = newRecords(history, after: lastGlucoseTimestamp)
 
         return records.enumerated().compactMap { index, record in
             if let value = record.valueInMgDl {
                 return CGMReading(glucoseInMgDl: value, datetime: record.datetime, trend: record.trend, raw: record.raw)
             }
 
-            guard isOutOfRangeLow, index == records.count - 1, now.timeIntervalSince(record.datetime) <= .minutes(10) else {
+            guard let outOfRange, index == records.count - 1, now.timeIntervalSince(record.datetime) <= .minutes(10) else {
                 return nil
             }
             return CGMReading(
-                glucoseInMgDl: belowRangeGlucoseInMgDl,
+                glucoseInMgDl: outOfRange == .belowRange ? belowRangeGlucoseInMgDl : aboveRangeGlucoseInMgDl,
                 datetime: record.datetime,
                 trend: nil,
                 raw: record.raw,
-                isBelowRange: true
+                condition: outOfRange
             )
         }
     }

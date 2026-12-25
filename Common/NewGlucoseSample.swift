@@ -7,13 +7,13 @@ extension NewGlucoseSample {
         value: UInt16,
         trend: GlucoseTrend?,
         dateTime: Date,
-        isBelowRange: Bool = false,
+        condition: GlucoseCondition? = nil,
         isBackfill: Bool = false
     ) {
         self.init(
             date: dateTime,
             quantity: LoopQuantity(unit: .milligramsPerDeciliter, doubleValue: Double(value)),
-            condition: isBelowRange ? .belowRange : nil,
+            condition: condition,
             trend: trend,
             trendRate: nil,
             isDisplayOnly: false,
