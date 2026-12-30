@@ -21,12 +21,11 @@ enum KeyVaultApi {
         request.allHTTPHeaderFields = ["Authorization": "Bearer \(accessToken)"]
 
         let (data, response) = try await URLSession.shared.data(for: request)
-        logger
-            .info(
-                "Received response from KeyVault: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
-            )
         guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-            logger.error("Got invalid response from KeyVault")
+            logger
+                .error(
+                    "Got invalid response from KeyVault: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
+                )
             throw NSError(domain: message, code: -1)
         }
 
@@ -55,7 +54,7 @@ enum KeyVaultApi {
             return nil
         }
 
-        logger.debug("Sending request to: \(cgmManager.state.apiZone.keyVaultUrl)/GetTxCertificate?\(message)")
+        logger.debug("Sending request to: \(cgmManager.state.apiZone.keyVaultUrl)/GetTxCertificate")
         do {
             var request = URLRequest(url: url)
             request.httpMethod = "GET"
@@ -70,7 +69,6 @@ enum KeyVaultApi {
                 return nil
             }
 
-            logger.info("Fleet secret: \(String(data: data, encoding: .utf8) ?? "No data")")
             return try JSONDecoder().decode(SecureKeyResponse.self, from: data)
         } catch {
             logger.error("Failed to do request: \(error.localizedDescription)")
