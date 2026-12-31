@@ -2,7 +2,6 @@ import Foundation
 import LoopKit
 import UIKit
 
-/// Failure of a DMS/Now request that never produced a usable result, so callers can tell it from a legitimately empty response.
 enum DMSApiError: Error, LocalizedError {
     case notAuthenticated
     case invalidURL
@@ -686,7 +685,6 @@ enum DMSApi {
         return .success
     }
 
-    /// Fetches the follower lists. Throws when the request or decoding fails; an empty result means the account genuinely has no followers.
     public static func updateFollowers(cgmManager: EversenseCGMManager) async throws -> [NowFollowerUI] {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
             throw DMSApiError.notAuthenticated
@@ -711,7 +709,6 @@ enum DMSApi {
         let activeData = try await authorizedGET(url: urlActive, token: token)
         let pendingData = try await authorizedGET(url: urlPending, token: token)
 
-        // Lenient per record: one malformed entry must not wipe the list.
         let active = try LenientDecoding.decodeECMSArray(NowUser.self, from: activeData)
         let pending = try LenientDecoding.decodeECMSArray(NowUser.self, from: pendingData)
         if active.skipped + pending.skipped > 0 {
@@ -751,7 +748,6 @@ enum DMSApi {
         let dataFollower = try await authorizedGET(url: urlFollowers, token: token)
         let dataPending = try await authorizedGET(url: urlPending, token: token)
 
-        // Lenient per record: one malformed entry must not wipe the list.
         let followersData = try LenientDecoding.decodeArray(NowFollower.self, from: dataFollower)
         let pendingData = try LenientDecoding.decodeArray(NowFollower.self, from: dataPending)
         if followersData.skipped + pendingData.skipped > 0 {
@@ -776,7 +772,6 @@ enum DMSApi {
         return followers + pending
     }
 
-    /// Invites a follower. Throws when the invite was not accepted, so the caller can surface the failure instead of closing as if it succeeded.
     public static func inviteFollower(cgmManager: EversenseCGMManager, fullName: String, email: String) async throws {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
             throw DMSApiError.notAuthenticated
@@ -816,7 +811,6 @@ enum DMSApi {
         try await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "PutVerificationCode_V2")
     }
 
-    /// Removes a follower. Throws when the request was not accepted, so the caller can surface the failure instead of reporting false success.
     public static func removeFollower(cgmManager: EversenseCGMManager, email: String) async throws {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
             throw DMSApiError.notAuthenticated
@@ -864,7 +858,6 @@ enum DMSApi {
         return data
     }
 
-    /// Performs an authorized request. Throws when the request fails or the server rejects it, so callers never mistake a failure for success.
     private static func doAuthorizedRequest(method: String, url: URL, token: String, body: (any Encodable)?, errorContext: String) async throws {
         do {
             var request = URLRequest(url: url)
@@ -970,7 +963,6 @@ enum DMSApi {
                 password: credentials.password
             )
 
-            // A non-positive expires_in means the token is already expired; caching it would trigger a refresh storm.
             guard let expiration = response.tokenExpiration else {
                 logger.error("Auth response had a non-positive expires_in - not caching token")
                 return nil

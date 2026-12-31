@@ -427,7 +427,6 @@ extension PeripheralManager: CBPeripheralDelegate {
 
         let error = handler(data)
 
-        // Fail the pending write with the parsed error instead of letting it surface as a timeout; an unsolicited error is simply logged by the handler and dropped.
         writeLock.lock()
         writeResponse = .failure(error)
         let stream = writeQueue
@@ -458,7 +457,7 @@ extension PeripheralManager: CBPeripheralDelegate {
                     type: .receive
                 )
 
-            // Fail the pending write with a typed error only when the packet carries the pending request's response type (a bad response id or checksum); a packet of any other type is an unsolicited push: leave the write waiting for its real response, as before.
+            // Any other response type is an unsolicited push: keep waiting for the real response
             guard actualData.first == activePacket.responseType else {
                 return
             }

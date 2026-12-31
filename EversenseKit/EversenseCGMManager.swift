@@ -136,7 +136,6 @@ public class EversenseCGMManager: CGMManager {
                     $0.password = nil
                 }
             } catch {
-                // Keep the credentials in state so the migration can be retried; clearing them after a failed keychain write would destroy them. Log domain/code only — never the credential payload.
                 let nsError = error as NSError
                 logger.error("Failed to migrate credentials to keychain - domain: \(nsError.domain), code: \(nsError.code)")
             }
@@ -469,10 +468,9 @@ extension KeychainManager {
         }
     }
 
-    /// Stores (or, for `nil`, removes) the DMS credentials. Throws on failure so callers can observe success; write-safe: the new item is encoded before the keychain is touched, and a failed replace restores the previous item instead of leaving the keychain empty. `service` exists for tests, which use a unique service per case.
     func setEversenseCredentials(credentials: Credentials?, service: String = Self.ServiceKey) throws {
         guard let credentials else {
-            // LoopKit's delete tolerates "item not found".
+            // LoopKit's delete tolerates "item not found"
             try deleteGenericPassword(forService: service)
             return
         }
@@ -481,7 +479,6 @@ extension KeychainManager {
         try writeReplacingPrevious(service: service, data: sessionData)
     }
 
-    /// Binds `writeReplacingPrevious` to this keychain's real operations.
     func writeReplacingPrevious(service: String, data: Data) throws {
         try writeReplacingPrevious(
             data: data,
@@ -491,7 +488,7 @@ extension KeychainManager {
         )
     }
 
-    /// Writes `data` while keeping the previous item restorable: LoopKit's `replaceGenericPassword` deletes before adding, so the old bytes are read first and restored if `write` fails. The operations are parameters so tests can verify the ordering without a working keychain.
+    // LoopKit's `replaceGenericPassword` deletes before adding, so a failed add would lose the previous item
     func writeReplacingPrevious(
         data: Data,
         read: () -> Data?,

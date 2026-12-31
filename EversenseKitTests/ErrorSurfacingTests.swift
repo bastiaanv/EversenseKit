@@ -3,7 +3,6 @@ import Foundation
 import LoopKit
 import Testing
 
-/// Covers the error-surfacing contract: transmitter NACKs and invalid responses produce typed errors, follower decoding is lenient per record, and credential keychain writes never destroy the previous item.
 struct ErrorSurfacingTests {
     @Test func parseErrorResponseParsesKnownCode() {
         let data = Data([128, 0x00, 0x04, 0x00]) // code 4 = invalidCRC
@@ -101,7 +100,7 @@ struct ErrorSurfacingTests {
     }
 }
 
-/// Keychain credential write safety. The simulator keychain is unavailable to the test runner (every SecItem call returns -34018), so the ordering contract is verified through the injectable read/write/restore seams.
+// SecItem calls return -34018 (errSecMissingEntitlement) in the simulator test runner, so the keychain operations are injected
 struct KeychainCredentialsTests {
     private let keychain = KeychainManager()
 
@@ -135,7 +134,6 @@ struct KeychainCredentialsTests {
             )
             Issue.record("Expected the failed write to throw")
         } catch is WriteFailure {
-            // Expected: the caller observes the failure instead of a silent success.
         } catch {
             Issue.record("Unexpected error: \(error)")
         }
@@ -158,7 +156,6 @@ struct KeychainCredentialsTests {
             )
             Issue.record("Expected the failed write to throw")
         } catch is WriteFailure {
-            // Expected.
         } catch {
             Issue.record("Unexpected error: \(error)")
         }

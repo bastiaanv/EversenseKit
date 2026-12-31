@@ -199,7 +199,6 @@ extension Eversense365 {
                             $0.batteryReadingsToUpload.append(contentsOf: batteryLogResponse.logs)
                         }
                     } else {
-                        // Up-to-date, not a failure — but keep the skip visible.
                         logger.debug("[365] Battery log range is up-to-date, nothing to read")
                     }
 
@@ -222,7 +221,6 @@ extension Eversense365 {
                             $0.rawGlucoseReadingsToUpload.append(contentsOf: rawGlucoseLogResponse.logs)
                         }
                     } else {
-                        // Up-to-date, not a failure — but keep the skip visible.
                         logger.debug("[365] Raw glucose log range is up-to-date, nothing to read")
                     }
                 } catch {
@@ -238,7 +236,6 @@ extension Eversense365 {
         }
     }
 
-    /// Writes the transmitter settings. Throws when a write or its response fails, so callers can tell a failed write from a successful one.
     static func writeTransmitterSettings(
         peripheralManager: PeripheralManager,
         data: TransmitterSettings
@@ -327,10 +324,8 @@ extension Eversense365 {
         }
     }
 
-    /// Parses and logs a transmitter error response, returning the typed error so `PeripheralManager` can fail the pending write with it.
     static func handleError(data: Data) -> TransmitterError {
         let error = TransmitterError.parseErrorResponse(data: data)
-        // Redaction strategy: the payload is never logged, only the parsed error, code or length.
         logger.warning("[365] Received error from transmitter - \(error.localizedDescription)")
         return error
     }

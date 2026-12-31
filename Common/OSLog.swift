@@ -99,12 +99,7 @@ class EversenseLogger {
                 logEventForDeviceIdentifier: cgmManager.state.bleNameString ?? "",
                 type: type,
                 message: "[\(self.getLevel(level))] \(msg)",
-            ) { error in
-                if let error {
-                    // Out-of-band: routing through EversenseLogger would recurse.
-                    fallbackLogger.error("Device log delivery failed: \(error.localizedDescription, privacy: .private)")
-                }
-            }
+            ) { _ in }
         }
     }
 
@@ -226,15 +221,9 @@ private final class EversenseLogWriter {
     }
 
     private func createFile(at date: Date) {
-        if !fileManager.createFile(atPath: logFile.path, contents: nil, attributes: [.creationDate: date]) {
-            // Out-of-band: routing through EversenseLogger would recurse back into the writer.
-            fallbackLogger.error("Could not create log file - \(self.logFile.lastPathComponent, privacy: .private)")
-        }
+        fileManager.createFile(atPath: logFile.path, contents: nil, attributes: [.creationDate: date])
     }
 }
-
-/// Logger for failures inside the logging machinery itself; kept out of the EversenseLogger pipeline to avoid recursion.
-private let fallbackLogger = Logger(subsystem: "org.nightscout.EversenseKit", category: "LogWriter")
 
 private extension String {
     var file: String { components(separatedBy: "/").last ?? "" }
