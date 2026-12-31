@@ -674,13 +674,7 @@ enum DMSApi {
             return .rejected("HTTP \(http.statusCode): \(body)")
         }
 
-        guard ecmsEnvelope, let envelope = try? JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data) else {
-            return .success
-        }
-
-        guard envelope.success != false else {
-            let reasons = (envelope.errors ?? []).map(\.summary).filter { !$0.isEmpty }
-            let message = reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")
+        if ecmsEnvelope, let message = rejectionReason(in: data) {
             logger.error("ECMS rejected request: \(message) (response: \(body))")
             return .rejected(message)
         }
@@ -731,13 +725,20 @@ enum DMSApi {
     }
 
     static func decodeNowUsers(from data: Data) throws -> [NowUser] {
-        let response = try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: data)
-        guard response.success != false else {
-            let reasons = (response.errors ?? []).map(\.summary).filter { !$0.isEmpty }
-            throw DMSApiError.rejected(reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; "))
+        if let reason = rejectionReason(in: data) {
+            throw DMSApiError.rejected(reason)
         }
 
-        return response.data ?? []
+        return try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: data).data ?? []
+    }
+
+    static func rejectionReason(in data: Data) -> String? {
+        guard let envelope = try? JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data), envelope.success == false else {
+            return nil
+        }
+
+        let reasons = (envelope.errors ?? []).map(\.summary).filter { !$0.isEmpty }
+        return reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")
     }
 
     private static func getLegacyFollowers(cgmManager: EversenseCGMManager, token: String) async throws -> [NowFollowerUI] {
@@ -795,6 +796,7 @@ enum DMSApi {
                         SenderEmail: email
                     )
                 ),
+                ecmsEnvelope: true,
                 errorContext: "NowApp/Invite"
             )
             return
@@ -809,7 +811,7 @@ enum DMSApi {
             throw DMSApiError.invalidURL
         }
 
-        try await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "PutVerificationCode_V2")
+        try await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, ecmsEnvelope: false, errorContext: "PutVerificationCode_V2")
     }
 
     public static func removeFollower(cgmManager: EversenseCGMManager, email: String) async throws {
@@ -828,6 +830,7 @@ enum DMSApi {
                 url: url,
                 token: token,
                 body: NowAppUpdateStatusRequest(status: 2, followerEmail: email),
+                ecmsEnvelope: true,
                 errorContext: "NowApp/UpdateStatus"
             )
             return
@@ -839,7 +842,7 @@ enum DMSApi {
             throw DMSApiError.invalidURL
         }
 
-        try await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "UpdateStatus")
+        try await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, ecmsEnvelope: false, errorContext: "UpdateStatus")
     }
 
     private static func authorizedGET(url: URL, token: String) async throws -> Data {
@@ -859,7 +862,7 @@ enum DMSApi {
         return data
     }
 
-    private static func doAuthorizedRequest(method: String, url: URL, token: String, body: (any Encodable)?, errorContext: String) async throws {
+    private static func doAuthorizedRequest(method: String, url: URL, token: String, body: (any Encodable)?, ecmsEnvelope: Bool, errorContext: String) async throws {
         do {
             var request = URLRequest(url: url)
             request.httpMethod = method
@@ -879,6 +882,9 @@ enum DMSApi {
                 throw URLError(.badServerResponse)
             }
 
+            if ecmsEnvelope, let reason = rejectionReason(in: data) {
+                throw DMSApiError.rejected(reason)
+            }
         } catch {
             logger.error("Failed to \(errorContext): \(error.localizedDescription)")
             throw error

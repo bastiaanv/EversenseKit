@@ -154,22 +154,6 @@ class PeripheralManager: NSObject {
         }
     }
 
-    /// Signals the pending write that its response (or error) has arrived.
-    /// Returns false when there is no pending write.
-    private func signalPendingWrite() -> Bool {
-        writeLock.lock()
-        let stream = writeQueue
-        writeLock.unlock()
-
-        guard let stream else {
-            logger.warning("No pending writeQueue", type: .receive)
-            return false
-        }
-
-        stream.leave()
-        return true
-    }
-
     private func failConnect(_ reason: ConnectFailure) {
         guard link.markFailed() else {
             return
@@ -457,8 +441,8 @@ extension PeripheralManager: CBPeripheralDelegate {
                     type: .receive
                 )
 
-            // Any other response type is an unsolicited push: keep waiting for the real response
-            guard actualData.first == activePacket.responseType else {
+            // Anything else is an unsolicited push or a late reply to a timed-out write: keep waiting for the real response
+            guard activePacket.matchesResponse(actualData) else {
                 return
             }
 

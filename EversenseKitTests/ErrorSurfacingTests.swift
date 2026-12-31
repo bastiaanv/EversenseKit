@@ -29,6 +29,34 @@ struct ErrorSurfacingTests {
         #expect(EversenseE3.handleError(data: Data([128])) == .malformedErrorPayload(length: 1))
     }
 
+    @Test func lateReplyToAnotherWriteDoesNotMatchPendingWrite() throws {
+        let previous = Eversense365.SetHighGlucoseAlarmEnabledPacket(enabled: true)
+        let pending = Eversense365.SetHighGlucoseAlarmPacket(value: 200)
+        #expect(previous.responseType == pending.responseType)
+
+        let lateReply = Data([previous.responseType, try #require(previous.responseId), 0])
+        #expect(previous.matchesResponse(lateReply))
+        #expect(!pending.matchesResponse(lateReply))
+        #expect(!pending.matchesResponse(Data([pending.responseType])))
+        #expect(!pending.matchesResponse(Data()))
+    }
+
+    @Test func responseWithFailedChecksumStillMatchesPendingWrite() {
+        let pending = EversenseE3.SetVibrateModePacket(enabled: true)
+        let corrupted = Data([pending.responseType, 0, 0, 0, 0xFF, 0xFF])
+        #expect(!pending.checkPacket(data: corrupted, doChecksum: true))
+        #expect(pending.matchesResponse(corrupted))
+    }
+
+    @Test func rejectionReasonOnlyForExplicitFailure() {
+        func reason(_ json: String) -> String? { DMSApi.rejectionReason(in: Data(json.utf8)) }
+
+        #expect(reason(#"{"success": false}"#) == "ECMS success=false")
+        #expect(reason(#"{"success": false, "errors": [{"fieldName": "email", "description": "invalid"}]}"#) == "email: invalid")
+        #expect(reason(#"{"success": true}"#) == nil)
+        #expect(reason("") == nil)
+    }
+
     @Test func decodeNowUsersThrowsOnRejectedEnvelope() {
         let json = #"{"success": false, "errors": [{"fieldName": "data", "description": "bad"}]}"#
 

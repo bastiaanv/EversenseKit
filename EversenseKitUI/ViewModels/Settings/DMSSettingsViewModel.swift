@@ -23,6 +23,7 @@ class DMSSettingsViewModel: ObservableObject {
 
     @Published var isDirty: Bool = false
     @Published var error: String = ""
+    @Published var saveError: String = ""
     @Published var isLoading: Bool = false
     @Published var removeConfirmationSheet: Bool = false
     @Published var inviteNowSheet: Bool = false {
@@ -114,9 +115,10 @@ class DMSSettingsViewModel: ObservableObject {
         do {
             try cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
         } catch {
-            self.error = "Failed to save credentials: \(error.localizedDescription)"
+            saveError = "Failed to save credentials: \(error.localizedDescription)"
             return
         }
+        saveError = ""
 
         cgmManager.updateState {
             $0.shouldUploadToEversenseDMS = enabled
