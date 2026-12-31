@@ -5,12 +5,15 @@ public struct CGMReading: RawRepresentable, Equatable {
     let datetime: Date
     let trend: GlucoseTrend?
     let raw: String
+    /// Set when glucose is outside the transmitter's range; glucoseInMgDl is then the edge of the range
+    let condition: GlucoseCondition?
 
-    init(glucoseInMgDl: UInt16, datetime: Date, trend: GlucoseTrend?, raw: String) {
+    init(glucoseInMgDl: UInt16, datetime: Date, trend: GlucoseTrend?, raw: String, condition: GlucoseCondition? = nil) {
         self.glucoseInMgDl = glucoseInMgDl
         self.datetime = datetime
         self.trend = trend
         self.raw = raw
+        self.condition = condition
     }
 
     public typealias RawValue = [String: Any]
@@ -25,6 +28,7 @@ public struct CGMReading: RawRepresentable, Equatable {
         self.glucoseInMgDl = glucoseInMgDl
         self.datetime = datetime
         self.raw = raw
+        condition = (rawValue["condition"] as? GlucoseCondition.RawValue).flatMap(GlucoseCondition.init(rawValue:))
 
         if let trendRaw = rawValue["trend"] as? GlucoseTrend.RawValue,
            let trend = GlucoseTrend(rawValue: trendRaw)
@@ -41,6 +45,7 @@ public struct CGMReading: RawRepresentable, Equatable {
         encoded["datetime"] = datetime
         encoded["trend"] = trend?.rawValue
         encoded["raw"] = raw
+        encoded["condition"] = condition?.rawValue
 
         return encoded
     }

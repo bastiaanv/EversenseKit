@@ -274,11 +274,16 @@ extension EversenseCGMManager {
 
         // Must run before the read cursor advances, otherwise a crash in between loses these samples for DMS
         if self.state.shouldUploadToEversenseDMS {
-            self.enqueueForDMS(samples)
+            // The 365 queues its log as recorded when it reads it
+            if !self.state.is365 {
+                self.enqueueForDMS(samples)
+            }
 
+            // LO and HI stand in for records without a value, so they are not a current value
+            let currentMeasured = samples.last { $0.condition == nil }
             let task = Task { [weak self] in
                 guard let self else { return }
-                await self.uploadToDMS(currentGlucose: currentGlucose)
+                await self.uploadToDMS(currentGlucose: currentMeasured)
             }
             self.dmsQueue.sync {
                 self.dmsUploadTask?.cancel()
@@ -291,6 +296,7 @@ extension EversenseCGMManager {
             state.recentGlucoseDateTime = currentGlucose.datetime
             state.recentGlucoseTrend = currentGlucose.trend ?? .flat
             state.lastReadTimestamp = max(
+                state.lastReadTimestamp ?? .distantPast,
                 currentGlucose.datetime,
                 samples.map(\.datetime).max() ?? currentGlucose.datetime
             )
@@ -308,6 +314,7 @@ extension EversenseCGMManager {
                     value: sample.glucoseInMgDl,
                     trend: sample.trend,
                     dateTime: sample.datetime,
+                    condition: sample.condition,
                     isBackfill: index < samples.count - 1 || Date.now.timeIntervalSince(sample.datetime) > .minutes(10)
                 )
             }
@@ -430,12 +437,6 @@ extension EversenseCGMManager {
                 lastGlucoseTimestamp: readFrom
             ) else {
                 return nil
-            }
-
-            if state.shouldUploadToEversenseDMS {
-                dmsQueue.sync {
-                    self.updateState { $0.essentailLogsToUpload.append(contentsOf: samples) }
-                }
             }
 
             if fullSync {

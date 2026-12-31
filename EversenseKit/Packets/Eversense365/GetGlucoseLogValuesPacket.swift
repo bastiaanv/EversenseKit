@@ -2,10 +2,15 @@ import LoopKit
 
 extension Eversense365 {
     struct GlucoseHistoryItem {
-        let valueInMgDl: UInt16
+        /// The glucose field as logged; 0xFFFF when the transmitter has no value for this record
+        let loggedValueInMgDl: UInt16
         let datetime: Date
         let trend: GlucoseTrend
         let raw: String
+
+        var valueInMgDl: UInt16? {
+            loggedValueInMgDl < 0x01C2 ? loggedValueInMgDl : nil
+        }
     }
 
     class GetGlucoseLogValuesResponse {
@@ -79,21 +84,16 @@ extension Eversense365 {
                 let glucose = UInt16(chunk[offsetGlucose]) + (UInt16(chunk[offsetGlucose + 1]) << 8)
                 let trend = getTrend(value: chunk[trendDirection])
 
+                let raw = "0x" + chunk.hexString().uppercased()
+
                 i = end
 
-                guard glucose < 0x01C2 else {
-                    logger.warning(
-                        "WARNING: glucose exceeds safety limits - value: \(glucose) mg/dl, datetime: \(datetime), raw: \(chunk.hexString())"
-                    )
-                    continue
+                let item = GlucoseHistoryItem(loggedValueInMgDl: glucose, datetime: datetime, trend: trend, raw: raw)
+                if item.valueInMgDl == nil {
+                    logger.warning("Glucose record without a value - datetime: \(datetime), raw: \(raw)")
                 }
 
-                history.append(GlucoseHistoryItem(
-                    valueInMgDl: glucose,
-                    datetime: datetime,
-                    trend: trend,
-                    raw: "0x" + chunk.hexString().uppercased()
-                ))
+                history.append(item)
             }
 
             return GetGlucoseLogValuesResponse(
