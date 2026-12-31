@@ -1,6 +1,12 @@
+@MainActor
 class DMSSettingsViewModel: ObservableObject {
     @Published var enabled: Bool = false {
-        didSet { checkDirtyState() }
+        didSet {
+            checkDirtyState()
+            if enabled != oldValue {
+                updateFollowers()
+            }
+        }
     }
 
     @Published var username: String = "" {
@@ -36,31 +42,43 @@ class DMSSettingsViewModel: ObservableObject {
 
     let inviteNowViewModel: InviteNowViewModel
     private let cgmManager: EversenseCGMManager
+    private var followersTask: Task<Void, Never>?
     init(cgmManager: EversenseCGMManager, inviteNowViewModel: InviteNowViewModel) {
         self.cgmManager = cgmManager
         self.inviteNowViewModel = inviteNowViewModel
 
         stateDidUpdate(cgmManager.state)
-        updateFollowers()
         cgmManager.addStateObserver(state: self, queue: DispatchQueue.main)
     }
 
     deinit {
+        followersTask?.cancel()
         cgmManager.removeStateObserver(state: self)
     }
 
     func updateFollowers() {
-        Task {
+        followersTask?.cancel()
+
+        guard enabled else {
+            error = ""
+            return
+        }
+
+        followersTask = Task { [weak self, cgmManager] in
             do {
                 let result = try await DMSApi.updateFollowers(cgmManager: cgmManager)
-                await MainActor.run {
-                    self.error = ""
-                    self.eversenseNowUsers = result
+                guard !Task.isCancelled else {
+                    return
                 }
+
+                self?.error = ""
+                self?.eversenseNowUsers = result
             } catch {
-                await MainActor.run {
-                    self.error = error.localizedDescription
+                guard !Task.isCancelled else {
+                    return
                 }
+
+                self?.error = error.localizedDescription
             }
         }
     }
@@ -93,6 +111,8 @@ class DMSSettingsViewModel: ObservableObject {
         guard let follower = followerToBeRemoved else {
             return
         }
+
+        followerToBeRemoved = nil
 
         Task {
             do {
@@ -133,22 +153,20 @@ class DMSSettingsViewModel: ObservableObject {
 
     private func checkDirtyState() {
         let credentials = cgmManager.keychain.getEversenseCredentials()
-        DispatchQueue.main.async {
-            self.isDirty = (
-                self.cgmManager.state.shouldUploadToEversenseDMS != self.enabled ||
-                    credentials?.username != self.username ||
-                    credentials?.password != self.password ||
-                    self.cgmManager.state.uploadBatchSize != self.batchSize ||
-                    self.cgmManager.state.apiZone != self.apiZone
-            )
-        }
+        isDirty = (
+            cgmManager.state.shouldUploadToEversenseDMS != enabled ||
+                credentials?.username != username ||
+                credentials?.password != password ||
+                cgmManager.state.uploadBatchSize != batchSize ||
+                cgmManager.state.apiZone != apiZone
+        )
     }
 }
 
 extension DMSSettingsViewModel: StateObserver {
-    func stateDidUpdate(_ state: EversenseCGMState) {
-        let credentials = cgmManager.keychain.getEversenseCredentials()
-        DispatchQueue.main.async {
+    nonisolated func stateDidUpdate(_ state: EversenseCGMState) {
+        Task { @MainActor in
+            let credentials = self.cgmManager.keychain.getEversenseCredentials()
             self.enabled = state.shouldUploadToEversenseDMS
             self.username = credentials?.username ?? ""
             self.password = credentials?.password ?? ""

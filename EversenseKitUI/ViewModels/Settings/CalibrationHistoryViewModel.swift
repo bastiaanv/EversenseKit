@@ -20,24 +20,7 @@ class CalibrationHistoryViewModel: ObservableObject {
     @Published var isLoading = true
     @Published var history: [CalibrationGroup] = []
 
-    private var dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        return formatter
-    }()
-
-    private var timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
-    private var timeFormatterE3: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.timeStyle = .short
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter
-    }()
+    private var fetchTask: Task<Void, Never>?
 
     private let glucosePreference: DisplayGlucosePreference
     private let logger = EversenseLogger(category: "CalibrationHistoryViewModel")
@@ -47,18 +30,41 @@ class CalibrationHistoryViewModel: ObservableObject {
         self.glucosePreference = glucosePreference
     }
 
+    deinit {
+        fetchTask?.cancel()
+    }
+
     func start() {
         guard let cgmManager = cgmManager else {
             logger.error("No CGMManager...")
             return
         }
 
-        Task {
-            await MainActor.run {
-                isLoading = true
-                history = []
-            }
+        // Task-local: DateFormatter is not thread-safe across concurrent fetches.
+        let dateFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .medium
+            return formatter
+        }()
 
+        let timeFormatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.timeStyle = .short
+            return formatter
+        }()
+
+        let timeFormatterE3: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.timeStyle = .short
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            return formatter
+        }()
+
+        fetchTask?.cancel()
+        isLoading = true
+        history = []
+
+        fetchTask = Task { [weak self, logger, glucosePreference] in
             do {
                 if cgmManager.state.is365 {
                     logger.info("[365] sending GetLogRangePacket...")
@@ -74,10 +80,7 @@ class CalibrationHistoryViewModel: ObservableObject {
 
                     guard range.from <= range.to else {
                         logger.warning("[365] No pages to fetch...")
-                        await MainActor.run {
-                            isLoading = false
-                            history = []
-                        }
+                        await self?.finish([])
                         return
                     }
 
@@ -98,8 +101,8 @@ class CalibrationHistoryViewModel: ObservableObject {
                         )
 
                         let date = dateFormatter.string(from: item.datetime)
-                        if let index = tempHistory.firstIndex(where: { $0.date == date }) {
-                            tempHistory[index].items.append(historyItem)
+                        if let groupIndex = tempHistory.firstIndex(where: { $0.date == date }) {
+                            tempHistory[groupIndex].items.append(historyItem)
                         } else {
                             tempHistory.append(CalibrationGroup(
                                 date: date,
@@ -108,10 +111,7 @@ class CalibrationHistoryViewModel: ObservableObject {
                         }
                     }
 
-                    await MainActor.run { [tempHistory] in
-                        isLoading = false
-                        history = tempHistory
-                    }
+                    await self?.finish(tempHistory)
                 } else {
                     logger.info("[E3] sending GetLogRangePacket...")
                     let rangeResponse: EversenseE3.GetLogRangeResponse = try cgmManager.bluetoothManager
@@ -120,18 +120,17 @@ class CalibrationHistoryViewModel: ObservableObject {
                     logger.info("[E3] Got range - from: \(rangeResponse.rangeFrom), to: \(rangeResponse.rangeTo)")
                     let range = RangeCalculator.calculateRange(rangeFrom: rangeResponse.rangeFrom, rangeTo: rangeResponse.rangeTo)
 
-                    guard range.from <= range.to else {
+                    guard range.from <= range.to, range.to <= UInt32(UInt16.max) else {
                         logger.warning("[E3] No pages to fetch...")
-                        await MainActor.run {
-                            isLoading = false
-                            history = []
-                        }
+                        await self?.finish([])
                         return
                     }
 
                     logger.info("[E3] Fetching range - from: \(range.from), to: \(range.to)")
                     var tempHistory: [CalibrationGroup] = []
                     for index in range.from ... range.to {
+                        try Task.checkCancellation()
+
                         let item: EversenseE3.GetCalibrationLogResponse = try cgmManager.bluetoothManager
                             .write(EversenseE3.GetCalibrationLogPacket(index: UInt16(index)))
 
@@ -143,8 +142,8 @@ class CalibrationHistoryViewModel: ObservableObject {
                         )
 
                         let date = dateFormatter.string(from: item.datetime)
-                        if let index = tempHistory.firstIndex(where: { $0.date == date }) {
-                            tempHistory[index].items.append(historyItem)
+                        if let groupIndex = tempHistory.firstIndex(where: { $0.date == date }) {
+                            tempHistory[groupIndex].items.append(historyItem)
                         } else {
                             tempHistory.append(CalibrationGroup(
                                 date: date,
@@ -153,14 +152,21 @@ class CalibrationHistoryViewModel: ObservableObject {
                         }
                     }
 
-                    await MainActor.run { [tempHistory] in
-                        isLoading = false
-                        history = tempHistory
-                    }
+                    await self?.finish(tempHistory)
                 }
             } catch {
                 logger.error("Failed to fetch calibration history: \(error)")
+                await self?.finish([])
             }
         }
+    }
+
+    @MainActor private func finish(_ history: [CalibrationGroup]) {
+        guard !Task.isCancelled else {
+            return
+        }
+
+        isLoading = false
+        self.history = history
     }
 }

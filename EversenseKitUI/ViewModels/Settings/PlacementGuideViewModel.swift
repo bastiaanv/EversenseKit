@@ -25,16 +25,13 @@ class PlacementGuideViewModel: ObservableObject {
         self.cgmManager = cgmManager
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
+            Self.setDiagnosticMode(cgmManager: cgmManager, isEnabled: true)
 
-            if cgmManager.state.is365 {
-                Eversense365.setDiagnosticMode(cgmManager: cgmManager, isEnabled: true)
-            } else {
-                EversenseE3.setDiagnosticMode(cgmManager: cgmManager, isEnabled: true)
-            }
+            repeat {
+                Thread.sleep(forTimeInterval: .seconds(0.5))
+            } while self?.updateSignalStrength() == true
 
-            Thread.sleep(forTimeInterval: .seconds(0.5))
-            self.updateSignalStrength(cgmManager: cgmManager)
+            Self.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
         }
     }
 
@@ -44,35 +41,37 @@ class PlacementGuideViewModel: ObservableObject {
         _running = false
     }
 
-    private func updateSignalStrength(cgmManager: EversenseCGMManager) {
+    private static func setDiagnosticMode(cgmManager: EversenseCGMManager, isEnabled: Bool) {
+        if cgmManager.state.is365 {
+            Eversense365.setDiagnosticMode(cgmManager: cgmManager, isEnabled: isEnabled)
+        } else {
+            EversenseE3.setDiagnosticMode(cgmManager: cgmManager, isEnabled: isEnabled)
+        }
+    }
+
+    private func updateSignalStrength() -> Bool {
         guard running else {
-            if cgmManager.state.is365 {
-                Eversense365.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
-            } else {
-                EversenseE3.setDiagnosticMode(cgmManager: cgmManager, isEnabled: false)
-            }
-            return
+            return false
         }
 
         if cgmManager.state.is365 {
             if let response = Eversense365.updateSignalStrength(cgmManager: cgmManager) {
-                DispatchQueue.main.async {
-                    self.lastUpdate = self.dateFormatter.string(from: Date.now)
-                    self.strength = response.signalStrength
-                    self.strengthRaw = min(response.rawValue, 100)
-                }
+                publish(strength: response.signalStrength, raw: response.rawValue)
             }
         } else {
             if let response = EversenseE3.updateSignalStrength(cgmManager: cgmManager) {
-                DispatchQueue.main.async {
-                    self.lastUpdate = self.dateFormatter.string(from: Date.now)
-                    self.strength = response.signalStrength
-                    self.strengthRaw = response.rawValue / 20
-                }
+                publish(strength: response.signalStrength, raw: response.rawValue / 20)
             }
         }
 
-        Thread.sleep(forTimeInterval: .seconds(0.5))
-        updateSignalStrength(cgmManager: cgmManager)
+        return true
+    }
+
+    private func publish(strength: SignalStrength, raw: UInt16) {
+        DispatchQueue.main.async {
+            self.lastUpdate = self.dateFormatter.string(from: Date.now)
+            self.strength = strength
+            self.strengthRaw = min(raw, 100)
+        }
     }
 }

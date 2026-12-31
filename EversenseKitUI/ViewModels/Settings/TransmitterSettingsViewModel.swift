@@ -105,6 +105,10 @@ class TransmitterSettingsViewModel: ObservableObject {
                 }
 
                 guard let peripheralManager = self.cgmManager.bluetoothManager.peripheralManager else {
+                    DispatchQueue.main.async {
+                        self.loading = false
+                        self.error = "Transmitter is not connected"
+                    }
                     return
                 }
 

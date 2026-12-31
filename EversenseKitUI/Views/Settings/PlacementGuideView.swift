@@ -8,20 +8,23 @@ import SwiftUI
         HStack(alignment: .center) {
             VStack(alignment: .center) {
                 Text(String(
-                    format: String(localized: "Signal strength: %@", comment: "transmitter implant signal strength"),
-                    viewModel.strength.title
-                ))
+                    localized: "Signal strength: %@", comment: "transmitter implant signal strength"
+                ).replacingOccurrences(of: "%@", with: viewModel.strength.title))
                     .font(.headline)
 
-                Text(String(format: String(localized: "Last update: %@", comment: "label for last update"), viewModel.lastUpdate))
+                Text(String(
+                    localized: "Last update: %@", comment: "label for last update"
+                ).replacingOccurrences(of: "%@", with: viewModel.lastUpdate))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 50)
 
                 Chart {
-                    BarMark(
-                        y: .value("Strength", viewModel.strengthRaw)
-                    )
+                    if viewModel.strengthRaw > 0 {
+                        BarMark(
+                            y: .value("Strength", viewModel.strengthRaw)
+                        )
+                    }
                 }
                 .foregroundStyle(.blue)
                 .chartYScale(domain: [0, 100])

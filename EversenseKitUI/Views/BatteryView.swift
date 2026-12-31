@@ -13,7 +13,7 @@ struct BatteryView: View {
                             .frame(width: rectangle.size.width)
                             .foregroundColor(backgroundStyle)
                         Rectangle()
-                            .frame(width: rectangle.size.width - (rectangle.size.width * (1 - min(batteryLevel, 1))))
+                            .frame(width: rectangle.size.width * min(max(batteryLevel, 0), 1))
                             .foregroundColor(getColor())
                         if batteryLevel > 1 {
                             Image(systemName: "bolt.fill")
@@ -32,7 +32,7 @@ struct BatteryView: View {
     }
 
     private func getColor() -> Color {
-        switch batteryLevel {
+        switch min(max(batteryLevel, 0), 1) {
         // returns red color for range 0% to 20%
         case 0 ... 0.2:
             return Color.red

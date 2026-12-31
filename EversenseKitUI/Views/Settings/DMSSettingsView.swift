@@ -123,11 +123,11 @@ struct DMSSettingsView: View {
                             }
                             .buttonStyle(.bordered)
                             .disabled(viewModel.isLoading || viewModel.isDirty)
+                        }
 
-                            if !viewModel.error.isEmpty {
-                                Text(viewModel.error)
-                                    .foregroundStyle(.red)
-                            }
+                        if !viewModel.error.isEmpty {
+                            Text(viewModel.error)
+                                .foregroundStyle(.red)
                         }
                     }
                 } footer: {
