@@ -216,7 +216,8 @@ struct EversenseSettingsView: View {
                 }) {
                     Text("Share Eversense logs", comment: "share logs")
                 }
-                .sheet(isPresented: $isSharePresented, onDismiss: {}, content: {
+                .sheet(isPresented: $isSharePresented, onDismiss: {}, content: { [shareLogs] in
+                    // Without the capture list SwiftUI presents the sheet with the previous (empty) value
                     ActivityViewController(activityItems: shareLogs)
                 })
 

@@ -289,8 +289,8 @@ class EversenseUIController: UINavigationController, CGMManagerOnboarding, Compl
 
             if let cgmManagerOnboardingDelegate = self.cgmManagerOnboardingDelegate {
                 DispatchQueue.main.async {
-                    cgmManagerOnboardingDelegate.cgmManagerOnboarding(didOnboardCGMManager: self.cgmManager)
                     cgmManagerOnboardingDelegate.cgmManagerOnboarding(didCreateCGMManager: self.cgmManager)
+                    cgmManagerOnboardingDelegate.cgmManagerOnboarding(didOnboardCGMManager: self.cgmManager)
                     self.completionDelegate?.completionNotifyingDidComplete(self)
                 }
             }

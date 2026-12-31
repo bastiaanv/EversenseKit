@@ -45,16 +45,10 @@ class AlertHistoryViewModel: ObservableObject {
         }()
 
         fetchTask?.cancel()
-        fetchTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
+        isLoading = true
+        history = []
 
-            await MainActor.run {
-                self.isLoading = true
-                self.history = []
-            }
-
+        fetchTask = Task { [weak self, cgmManager, logger] in
             do {
                 if cgmManager.state.is365 {
                     logger.info("[365] sending GetLogRangePacket...")
@@ -70,10 +64,7 @@ class AlertHistoryViewModel: ObservableObject {
 
                     guard range.from <= range.to else {
                         logger.warning("[365] No pages to fetch...")
-                        await MainActor.run {
-                            self.isLoading = false
-                            self.history = []
-                        }
+                        await self?.finish([])
                         return
                     }
 
@@ -102,10 +93,7 @@ class AlertHistoryViewModel: ObservableObject {
                         }
                     }
 
-                    await MainActor.run { [tempHistory] in
-                        self.isLoading = false
-                        self.history = tempHistory
-                    }
+                    await self?.finish(tempHistory)
 
                 } else {
                     logger.info("[E3] sending GetLogRangePacket...")
@@ -117,16 +105,15 @@ class AlertHistoryViewModel: ObservableObject {
 
                     guard range.from <= range.to else {
                         logger.warning("[E3] No pages to fetch...")
-                        await MainActor.run {
-                            self.isLoading = false
-                            self.history = []
-                        }
+                        await self?.finish([])
                         return
                     }
 
                     logger.info("[E3] Fetching range - from: \(range.from), to: \(range.to)")
                     var tempHistory: [AlertGroup] = []
                     for index in range.from ... range.to {
+                        try Task.checkCancellation()
+
                         let item: EversenseE3.GetAlertLogResponse = try cgmManager.bluetoothManager
                             .write(EversenseE3.GetAlertLogPacket(index: UInt16(index)))
 
@@ -146,17 +133,21 @@ class AlertHistoryViewModel: ObservableObject {
                         }
                     }
 
-                    await MainActor.run { [tempHistory] in
-                        self.isLoading = false
-                        self.history = tempHistory
-                    }
+                    await self?.finish(tempHistory)
                 }
             } catch {
                 logger.error("Failed to fetch alert history: \(error)")
-                await MainActor.run {
-                    self.isLoading = false
-                }
+                await self?.finish([])
             }
         }
+    }
+
+    @MainActor private func finish(_ history: [AlertGroup]) {
+        guard !Task.isCancelled else {
+            return
+        }
+
+        isLoading = false
+        self.history = history
     }
 }

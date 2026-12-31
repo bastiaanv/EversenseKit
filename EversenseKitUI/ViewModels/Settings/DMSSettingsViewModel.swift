@@ -1,7 +1,12 @@
 @MainActor
 class DMSSettingsViewModel: ObservableObject {
     @Published var enabled: Bool = false {
-        didSet { checkDirtyState() }
+        didSet {
+            checkDirtyState()
+            if enabled != oldValue {
+                updateFollowers()
+            }
+        }
     }
 
     @Published var username: String = "" {
@@ -43,7 +48,6 @@ class DMSSettingsViewModel: ObservableObject {
         self.inviteNowViewModel = inviteNowViewModel
 
         stateDidUpdate(cgmManager.state)
-        updateFollowers()
         cgmManager.addStateObserver(state: self, queue: DispatchQueue.main)
     }
 
@@ -54,21 +58,27 @@ class DMSSettingsViewModel: ObservableObject {
 
     func updateFollowers() {
         followersTask?.cancel()
-        followersTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
 
+        guard enabled else {
+            error = ""
+            return
+        }
+
+        followersTask = Task { [weak self, cgmManager] in
             do {
                 let result = try await DMSApi.updateFollowers(cgmManager: cgmManager)
-                await MainActor.run {
-                    self.error = ""
-                    self.eversenseNowUsers = result
+                guard !Task.isCancelled else {
+                    return
                 }
+
+                self?.error = ""
+                self?.eversenseNowUsers = result
             } catch {
-                await MainActor.run {
-                    self.error = error.localizedDescription
+                guard !Task.isCancelled else {
+                    return
                 }
+
+                self?.error = error.localizedDescription
             }
         }
     }

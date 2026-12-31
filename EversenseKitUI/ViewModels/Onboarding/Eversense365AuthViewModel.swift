@@ -24,15 +24,13 @@ class Eversense365AuthViewModel: ObservableObject {
 
     func login() {
         isLoading = true
-        loginTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
-
+        loginTask = Task { [weak self, cgmManager, username, password, apiZone] in
             do {
-                cgmManager.updateState { $0.apiZone = self.apiZone }
+                cgmManager.updateState { $0.apiZone = apiZone }
 
                 let response = try await AuthenticationApi.login(cgmManager: cgmManager, username: username, password: password)
+
+                try Task.checkCancellation()
 
                 guard let tokenExpiration = response.tokenExpiration else {
                     throw EversenseError.invalidTokenExpiration
@@ -44,14 +42,14 @@ class Eversense365AuthViewModel: ObservableObject {
                     $0.accessTokenExpiration = tokenExpiration
                 }
 
-                await MainActor.run {
-                    self.isLoading = false
-                    self.nextStep()
+                await MainActor.run { [weak self] in
+                    self?.isLoading = false
+                    self?.nextStep()
                 }
             } catch {
-                await MainActor.run {
-                    self.error = error.localizedDescription
-                    self.isLoading = false
+                await MainActor.run { [weak self] in
+                    self?.error = error.localizedDescription
+                    self?.isLoading = false
                 }
             }
         }
