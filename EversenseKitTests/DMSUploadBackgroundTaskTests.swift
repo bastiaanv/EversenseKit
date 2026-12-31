@@ -3,7 +3,6 @@ import Foundation
 import Testing
 import UIKit
 
-/// Background-task assertion tests: expiration cancels the in-flight upload and releases the assertion exactly once; cancelling the awaiting task (CGM manager teardown) cancels the operation. UIApplication is unavailable to the bare test runner, so the UIKit boundary is injected.
 struct DMSUploadBackgroundTaskTests {
     private final class Flag: @unchecked Sendable {
         private let lock = NSLock()
@@ -39,7 +38,6 @@ struct DMSUploadBackgroundTaskTests {
         }
     }
 
-    /// An operation that runs until it is cancelled, then records that.
     private func cancellationObservingOperation(_ flag: Flag) -> () async -> Void {
         {
             while !Task.isCancelled {
@@ -70,7 +68,6 @@ struct DMSUploadBackgroundTaskTests {
         await DMSUploadBackgroundTask.run(
             cancellationObservingOperation(cancelled),
             begin: { expirationHandler in
-                // Fire the expiration while the operation is in flight.
                 Task {
                     try? await Task.sleep(nanoseconds: 20_000_000)
                     expirationHandler()
