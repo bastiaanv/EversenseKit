@@ -27,7 +27,14 @@ extension EversenseE3 {
 
         public static func parseAppVersion(version: String) -> Data? {
             let splitted = version.split(separator: ".")
-            guard let i0 = Int(splitted[0]), let i1 = Int(splitted[1]), let i2 = Int(splitted[2]) else {
+            guard splitted.count >= 3,
+                let i0 = Int(splitted[0]), let i1 = Int(splitted[1]), let i2 = Int(splitted[2])
+            else {
+                return nil
+            }
+
+            // Wire layout: i2 low, i2 high, i1, i0
+            guard (0 ... 255).contains(i0), (0 ... 255).contains(i1), (0 ... 255).contains(i2) else {
                 return nil
             }
 

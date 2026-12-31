@@ -50,7 +50,7 @@ extension Eversense365 {
                 let end = i + length
                 let chunk = Data(actualData.subdata(in: Int(i) ..< Int(end)))
 
-                let record = UInt32(chunk.subdata(in: 0 ..< 4).toUInt64())
+                let record = UInt32(chunk.subdata(in: 0 ..< 4).toUInt64() ?? 0)
                 let datetime = Date.fromUnix2000(data: chunk.subdata(in: 4 ..< 12))
 
                 i = end

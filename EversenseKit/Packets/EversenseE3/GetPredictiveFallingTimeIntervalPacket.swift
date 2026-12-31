@@ -22,8 +22,13 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.predictiveFallingTime)
         }
 
-        func parseResponse(data: Data) -> GetPredictiveFallingTimeIntervalResponse {
-            GetPredictiveFallingTimeIntervalResponse(
+        func parseResponse(data: Data) throws -> GetPredictiveFallingTimeIntervalResponse {
+            guard data.count >= start + 1 else {
+                logger.error("Predictive falling time interval response too short - count: \(data.count)")
+                throw PacketError.responseTooShort(count: data.count)
+            }
+
+            return GetPredictiveFallingTimeIntervalResponse(
                 value: .minutes(Double(data[start]))
             )
         }

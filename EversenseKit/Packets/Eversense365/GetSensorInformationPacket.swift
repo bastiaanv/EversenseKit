@@ -91,8 +91,22 @@ extension Eversense365 {
         /// 00 00 00 00 00 00 00 00 -> Operation start datetime
         /// 30 31 2E 30 30 2E 30 31 2E 30 32 00 00 00 00 00 -> Other firmware version
         func parseResponse(data: Data) -> Eversense365.GetSensorInformationResponse {
+            guard data.count >= Offset.SENSOR_ID_LEN_END else {
+                logger.error("Sensor information response too short - count: \(data.count)")
+                return Self.failedResponse
+            }
+
             let sensorIdLen = Int(data[Offset.SENSOR_ID_LEN_START])
             let doubleSensorIdLen = sensorIdLen * 2
+
+            // Every offset shifts with the device-reported sensor ID length; require the full shifted layout before reading.
+            guard sensorIdLen >= 2, data.count >= Offset.OTHER_FIRMWARE_VERSION_END + doubleSensorIdLen else {
+                logger.error(
+                    "Sensor information response too short for sensor ID length \(sensorIdLen) - count: \(data.count)"
+                )
+                return Self.failedResponse
+            }
+
             let operationStart = data.subdata(
                 in: Offset.OPERATION_START_DATE_START + doubleSensorIdLen ..< Offset.OPERATION_START_DATE_END + doubleSensorIdLen
             )
@@ -130,12 +144,32 @@ extension Eversense365 {
                 communicationProtocolVersion: Double(
                     data.subdata(in: Offset.COMM_VERSION_START ..< Offset.COMM_VERSION_END).toUtf8String()
                 ) ?? 0,
-                modelNumber: String(data.subdata(in: Offset.TRANSMITTER_MODEL_START ..< Offset.TRANSMITTER_MODEL_END).toUInt64()),
+                modelNumber: String(
+                    data.subdata(in: Offset.TRANSMITTER_MODEL_START ..< Offset.TRANSMITTER_MODEL_END).toUInt64() ?? 0
+                ),
                 algorithmParameterFormatVersion: Int(data[Offset.GLUCOSE_ALGORITHM_MAJOR_START]) * 10 +
                     Int(data[Offset.GLUCOSE_ALGORITHM_MINOR_START]),
-                operationStartDate: operationStart.toInt64() / 1024 == 0 ? nil : Date.fromUnix2000(data: operationStart)
+                operationStartDate: (operationStart.toInt64() ?? 0) / 1024 == 0 ? nil : Date.fromUnix2000(data: operationStart)
             )
         }
+
+        /// Empty result for a truncated response; the caller treats the defaults as "unknown".
+        private static let failedResponse = GetSensorInformationResponse(
+            serialNumber: "",
+            transmitterName: "",
+            transmitterDatetime: Date.fromUnix2000(data: Data()),
+            insertionDate: Date.fromUnix2000(data: Data()),
+            mmaFeatures: 0,
+            batteryLevel: 0,
+            version: "",
+            extVersion: "",
+            sensorIdLength: 0,
+            sensorId: Data(),
+            communicationProtocolVersion: 0,
+            modelNumber: "",
+            algorithmParameterFormatVersion: 0,
+            operationStartDate: nil
+        )
 
         enum Offset {
             static let SERIAL_NUMBER_START = 2

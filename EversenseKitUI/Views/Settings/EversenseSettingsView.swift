@@ -106,23 +106,21 @@ struct EversenseSettingsView: View {
                             .foregroundColor(.secondary)
                     }
                 }
-                if viewModel.allowCalibrations {
-                    Button(action: { viewModel.toCalibration() }) {
-                        HStack {
-                            Text("Calibrate transmitter", comment: "calibration")
-                            Spacer()
-                            if viewModel.calibrationReadiness != .Ready {
-                                Text(viewModel.calibrationReadiness.description)
-                            } else {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: UIFont.systemFontSize, weight: .medium))
-                                    .opacity(0.35)
-                            }
+                Button(action: { viewModel.toCalibration() }) {
+                    HStack {
+                        Text("Calibrate transmitter", comment: "calibration")
+                        Spacer()
+                        if viewModel.calibrationReadiness != .Ready {
+                            Text(viewModel.calibrationReadiness.description)
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: UIFont.systemFontSize, weight: .medium))
+                                .opacity(0.35)
                         }
                     }
-                    .buttonStyle(PlainButtonStyle())
-                    .disabled(viewModel.calibrationReadiness != .Ready)
                 }
+                .buttonStyle(PlainButtonStyle())
+                .disabled(viewModel.calibrationReadiness != .Ready)
                 Button(action: { viewModel.toCalibrationHistory() }) {
                     HStack {
                         Text("Calibration history", comment: "calibration")

@@ -21,4 +21,11 @@ struct AuthResponse: Codable {
     let tokenType: String
     let expires: String
     let lastLogin: String
+
+    var tokenExpiration: Date? {
+        guard expiresIn > 0 else {
+            return nil
+        }
+        return Date.now.addingTimeInterval(.seconds(Double(expiresIn)))
+    }
 }

@@ -22,8 +22,13 @@ extension EversenseE3 {
             CommandOperations.readTwoByteSerialFlashRegister(memoryAddress: FlashMemory.highGlucoseAlarmThreshold)
         }
 
-        func parseResponse(data: Data) -> GetHighGlucoseAlarmResponse {
-            GetHighGlucoseAlarmResponse(
+        func parseResponse(data: Data) throws -> GetHighGlucoseAlarmResponse {
+            guard data.count >= start + 2 else {
+                logger.error("High glucose alarm response too short - count: \(data.count)")
+                throw PacketError.responseTooShort(count: data.count)
+            }
+
+            return GetHighGlucoseAlarmResponse(
                 valueInMgDl: UInt16(data[start]) | (UInt16(data[start + 1]) << 8)
             )
         }

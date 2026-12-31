@@ -22,8 +22,13 @@ extension EversenseE3 {
             CommandOperations.readTwoByteSerialFlashRegister(memoryAddress: FlashMemory.sensorInsertionTime)
         }
 
-        func parseResponse(data: Data) -> GetInsertionTimeResponse {
-            GetInsertionTimeResponse(
+        func parseResponse(data: Data) throws -> GetInsertionTimeResponse {
+            guard data.count >= start + 2 else {
+                logger.error("Insertion time response too short - count: \(data.count)")
+                throw PacketError.responseTooShort(count: data.count)
+            }
+
+            return GetInsertionTimeResponse(
                 insertionTime: BinaryOperations.toTimeComponents(data: data, start: start)
             )
         }

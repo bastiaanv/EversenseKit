@@ -1,4 +1,4 @@
-enum ConnectFailure: Error {
+enum ConnectFailure: Error, Sendable {
     case failedToDiscoverServices
     case failedToDiscoverCharacteristics
     case failedToFetchFleetKey(reason: String)

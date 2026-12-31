@@ -217,7 +217,11 @@ protocol BasePacket<T> {
     var responseId: UInt8? { get }
 
     func getRequestData() -> Data
-    func parseResponse(data: Data) -> T
+    func parseResponse(data: Data) throws -> T
+}
+
+enum PacketError: Error, Equatable {
+    case responseTooShort(count: Int)
 }
 
 extension BasePacket {
@@ -239,6 +243,14 @@ extension BasePacket {
         default:
             return 0
         }
+    }
+
+    func payload(of data: Data) -> Data {
+        data.subdata(in: min(start, data.count) ..< data.count)
+    }
+
+    func matchesResponse(_ data: Data) -> Bool {
+        data.first == responseType && (responseId == nil || data.dropFirst().first == responseId)
     }
 
     func checkPacket(data: Data, doChecksum: Bool) -> Bool {
@@ -263,6 +275,12 @@ extension BasePacket {
 
         if !doChecksum {
             return true
+        }
+
+        // The checksum covers everything before the trailing two bytes; a bare two-byte packet must never verify.
+        guard data.count >= 3 else {
+            logger.error("Response too short for checksum - data: \(data.hexString())")
+            return false
         }
 
         let packet = Data(data.dropLast(2))

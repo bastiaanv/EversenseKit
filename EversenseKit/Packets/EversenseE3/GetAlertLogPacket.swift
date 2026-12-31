@@ -39,6 +39,11 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> EversenseE3.GetAlertLogResponse {
+            guard data.count >= start + 8 else {
+                logger.error("Alert log response too short - count: \(data.count)")
+                return GetAlertLogResponse(index: 0, datetime: .distantPast, alarm: .unknown)
+            }
+
             let index = UInt32(data[start]) | UInt32(data[start + 1]) << 8
             let datetime = Date.fromComponents(
                 date: BinaryOperations.toDateComponents(data: data, start: start + 2),

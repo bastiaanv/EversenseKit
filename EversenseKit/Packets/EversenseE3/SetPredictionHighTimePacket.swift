@@ -14,7 +14,7 @@ extension EversenseE3 {
 
         let value: UInt8
         init(time: TimeInterval) {
-            value = UInt8(time.minutes)
+            value = time.clampedMinutes
         }
 
         func getRequestData() -> Data {

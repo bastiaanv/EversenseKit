@@ -22,8 +22,13 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.rateFallingAlert)
         }
 
-        func parseResponse(data: Data) -> GetRateFallingAlertResponse {
-            GetRateFallingAlertResponse(
+        func parseResponse(data: Data) throws -> GetRateFallingAlertResponse {
+            guard data.count >= start + 1 else {
+                logger.error("Rate falling alert response too short - count: \(data.count)")
+                throw PacketError.responseTooShort(count: data.count)
+            }
+
+            return GetRateFallingAlertResponse(
                 value: data[start] == 0x55
             )
         }

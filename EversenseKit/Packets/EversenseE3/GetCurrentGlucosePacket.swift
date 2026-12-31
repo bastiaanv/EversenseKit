@@ -33,7 +33,13 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetCurrentGlucoseResponse {
-            GetCurrentGlucoseResponse(
+            // 0xFFFF is rejected by the caller as an invalid reading
+            guard data.count >= start + 13 else {
+                logger.error("Current glucose response too short - count: \(data.count)")
+                return GetCurrentGlucoseResponse(datetime: .distantPast, glucoseInMgDl: 0xFFFF, trend: .flat)
+            }
+
+            return GetCurrentGlucoseResponse(
                 datetime: Date.fromComponents(
                     date: BinaryOperations.toDateComponents(data: data, start: start + 3),
                     time: BinaryOperations.toTimeComponents(data: data, start: start + 5)

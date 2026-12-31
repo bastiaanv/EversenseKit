@@ -3,23 +3,42 @@ import Foundation
 /// Pure framing / matching helpers that live outside `PeripheralManager` so they
 /// can be unit-tested without a `CBPeripheral`.
 enum PacketFraming {
-    static func appendReceivedChunk(_ data: Data, to buffer: inout Data, isE3: Bool) -> Bool {
+    /// Reassembly state for one 365 notification stream: the first chunk carries a 3-byte
+    /// header, continuations 2 bytes (not derivable from an empty payload, hence the explicit
+    /// in-progress flag); a chunk starting with index 0 abandons any partial payload.
+    struct State {
+        var payload = Data()
+        var isMidMessage = false
+
+        mutating func reset() {
+            payload = Data()
+            isMidMessage = false
+        }
+    }
+
+    static func appendReceivedChunk(_ data: Data, to state: inout State, isE3: Bool) -> Bool {
         guard !data.isEmpty else {
             return false
         }
 
         if isE3 {
-            buffer.append(data)
+            state.payload.append(data)
         } else {
-            let headerLength = buffer.isEmpty ? 3 : 2
+            let isContinuation = state.isMidMessage && data[0] != 0
+            let headerLength = isContinuation ? 2 : 3
             guard data.count >= headerLength else {
-                buffer = Data()
+                state.reset()
                 return false
             }
-            buffer.append(data.subdata(in: headerLength ..< data.count))
+
+            if !isContinuation {
+                state.payload = Data()
+            }
+            state.payload.append(data.subdata(in: headerLength ..< data.count))
+            state.isMidMessage = true
         }
 
-        guard !buffer.isEmpty else {
+        guard !state.payload.isEmpty else {
             return false
         }
         return isE3 || data[0] == data[1]

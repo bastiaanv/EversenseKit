@@ -60,6 +60,21 @@ extension Eversense365 {
         /// 00 00 -> Minutes until next calibration
         /// 00 00 00 00 00 00 00 00 -> Last calibration datetime
         func parseResponse(data: Data) -> Eversense365.GetCalibrationInfoResponse {
+            // Layout ends with the 8-byte last-calibration datetime at offsets 34..<42.
+            guard data.count >= Offset.LAST_CALIBRATION_DATETIME_END else {
+                logger.error("Calibration info response too short - count: \(data.count)")
+                return GetCalibrationInfoResponse(
+                    currentPhase: .UNKNOWN,
+                    calibrationReadiness: .Unknown,
+                    calibrationMode: .Default,
+                    countCalibrations: 0,
+                    nextCalibration: Date.fromUnix2000(data: Data()),
+                    lastCalibration: Date.fromUnix2000(data: Data()),
+                    phaseStart: nil,
+                    dmsPhaseName: Self.dmsPhaseName(phase: 0, calibrationsPerDay: 0)
+                )
+            }
+
             let phaseStart = data.subdata(in: Offset.START_CURRENT_PHASE_START ..< Offset.START_CURRENT_PHASE_END)
 
             return GetCalibrationInfoResponse(
@@ -75,7 +90,7 @@ extension Eversense365 {
                     data: data
                         .subdata(in: Offset.LAST_CALIBRATION_DATETIME_START ..< Offset.LAST_CALIBRATION_DATETIME_END)
                 ),
-                phaseStart: phaseStart.toInt64() / 1024 == 0 ? nil : Date.fromUnix2000(data: phaseStart),
+                phaseStart: (phaseStart.toInt64() ?? 0) / 1024 == 0 ? nil : Date.fromUnix2000(data: phaseStart),
                 dmsPhaseName: Self.dmsPhaseName(
                     phase: data[Offset.CURRENT_CALIBRATION_PHASE],
                     calibrationsPerDay: data[Offset.CALIBRATIONS_PER_DAY]
