@@ -85,10 +85,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         repeatLowTimeout = rawValue["repeatLowTimeout"] as? TimeInterval ?? .minutes(15)
         repeatHighTimeout = rawValue["repeatHighTimeout"] as? TimeInterval ?? .minutes(15)
         bleDisconnectTimeout = rawValue["bleDisconnectTimeout"] as? TimeInterval ?? .minutes(5)
-        // "isRateEnabled" is the legacy key; keep reading it so persisted state survives.
-        isFallingRateEnabled = rawValue["isFallingRateEnabled"] as? Bool
-            ?? rawValue["isRateEnabled"] as? Bool
-            ?? false
+        isFallingRateEnabled = rawValue["isFallingRateEnabled"] as? Bool ?? false
         isRisingRateEnabled = rawValue["isRisingRateEnabled"] as? Bool ?? false
         rateFallingThreshold = rawValue["rateFallingThreshold"] as? Double ?? 0
         rateRisingThreshold = rawValue["rateRisingThreshold"] as? Double ?? 0

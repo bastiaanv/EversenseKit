@@ -1,6 +1,6 @@
 import Foundation
 
-/// Values that survive a property-list round-trip come back as NSNumber/Int, so plain `as? UInt` casts silently fail.
+/// Range-checked decode: `as? UInt16` returns nil for a Swift Int that hasn't been through a property list.
 func rawUnsignedInteger<T: FixedWidthInteger & UnsignedInteger>(
     _ value: Any?,
     as type: T.Type

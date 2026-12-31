@@ -146,19 +146,14 @@ struct StatePersistenceTests {
         #expect(EversenseCGMState(rawValue: ["isFallingRateEnabled": true]).isFallingRateEnabled)
     }
 
-    @Test func fallingRateEnabledFallsBackToLegacyKey() {
-        #expect(EversenseCGMState(rawValue: ["isRateEnabled": true]).isFallingRateEnabled)
-    }
-
-    @Test func fallingRateEnabledPrefersCorrectKeyAndDefaultsFalse() {
-        #expect(!EversenseCGMState(rawValue: ["isFallingRateEnabled": false, "isRateEnabled": true]).isFallingRateEnabled)
+    @Test func fallingRateEnabledDefaultsFalse() {
         #expect(!EversenseCGMState(rawValue: [:]).isFallingRateEnabled)
     }
 
-    @Test func fallingRateEnabledIsReSavedUnderCorrectKey() {
-        let state = EversenseCGMState(rawValue: ["isRateEnabled": true])
+    @Test func fallingRateEnabledRoundTrips() {
+        let state = EversenseCGMState(rawValue: ["isFallingRateEnabled": true])
 
-        #expect(state.rawValue["isFallingRateEnabled"] as? Bool == true)
+        #expect(EversenseCGMState(rawValue: state.rawValue).isFallingRateEnabled)
     }
 
     private static func plistRoundTrip(_ rawValue: [String: Any]) throws -> [String: Any] {
