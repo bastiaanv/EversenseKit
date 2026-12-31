@@ -5,7 +5,22 @@ import OSLog
 class EversenseLogger {
     private let logger: Logger
     private let writer = EversenseLogWriter.shared
-    public static var cgmManager: EversenseCGMManager?
+
+    private static let cgmManagerLock = NSLock()
+    private static var _cgmManager: EversenseCGMManager?
+
+    public static var cgmManager: EversenseCGMManager? {
+        get {
+            cgmManagerLock.lock()
+            defer { cgmManagerLock.unlock() }
+            return _cgmManager
+        }
+        set {
+            cgmManagerLock.lock()
+            defer { cgmManagerLock.unlock() }
+            _cgmManager = newValue
+        }
+    }
 
     init(category: String) {
         logger = Logger(subsystem: "org.nightscout.EversenseKit", category: category)

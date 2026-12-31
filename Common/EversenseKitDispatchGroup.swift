@@ -5,8 +5,9 @@ final class EversenseKitDispatchGroup {
 
     func enter() {
         lock.lock()
+        defer { lock.unlock() }
+
         count += 1
-        lock.unlock()
         group.enter()
     }
 

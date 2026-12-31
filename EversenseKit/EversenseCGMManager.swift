@@ -27,6 +27,7 @@ public class EversenseCGMManager: CGMManager {
     internal let keychain = KeychainManager()
 
     private var _state: EversenseCGMState
+    // Innermost lock: taken after dmsQueue, BluetoothManager.stateLock and DMSApi.tokenRefreshLock, never held while calling out
     private let stateLock = NSRecursiveLock()
 
     public var state: EversenseCGMState {
@@ -44,8 +45,9 @@ public class EversenseCGMManager: CGMManager {
 
     public func updateState(_ body: (inout EversenseCGMState) -> Void) {
         stateLock.lock()
-        defer { stateLock.unlock() }
         body(&_state)
+        stateLock.unlock()
+
         notifyStateDidChange()
     }
 

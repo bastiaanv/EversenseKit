@@ -870,14 +870,73 @@ enum DMSApi {
         }
     }
 
-    private static func getAccessToken(cgmManager: EversenseCGMManager) async -> String? {
-        let accessToken = cgmManager.state.accessToken
-        let expiration = cgmManager.state.accessTokenExpiration
+    private static let tokenRefreshLock = NSLock()
+    private static var tokenRefreshTask: (id: UUID, task: Task<String?, Never>)?
 
-        if let accessToken, let expiration, expiration.timeIntervalSinceNow > 0 {
-            return accessToken
+    private struct TokenRefreshRegistration {
+        let id: UUID
+        let task: Task<String?, Never>
+    }
+
+    private static func getAccessToken(cgmManager: EversenseCGMManager) async -> String? {
+        if let token = validCachedToken(cgmManager: cgmManager) {
+            return token
         }
 
+        let (cachedToken, registration) = beginTokenRefresh(cgmManager: cgmManager)
+        guard let registration else {
+            return cachedToken
+        }
+
+        let result = await registration.task.value
+        finishTokenRefresh(registration)
+
+        return result
+    }
+
+    private static func beginTokenRefresh(
+        cgmManager: EversenseCGMManager
+    ) -> (cachedToken: String?, registration: TokenRefreshRegistration?) {
+        tokenRefreshLock.lock()
+        defer { tokenRefreshLock.unlock() }
+
+        if let token = validCachedToken(cgmManager: cgmManager) {
+            return (token, nil)
+        }
+
+        if let existing = tokenRefreshTask {
+            return (nil, TokenRefreshRegistration(id: existing.id, task: existing.task))
+        }
+
+        let id = UUID()
+        let task = Task<String?, Never> {
+            await Self.performTokenRefresh(cgmManager: cgmManager)
+        }
+        tokenRefreshTask = (id, task)
+
+        return (nil, TokenRefreshRegistration(id: id, task: task))
+    }
+
+    private static func finishTokenRefresh(_ registration: TokenRefreshRegistration) {
+        tokenRefreshLock.lock()
+        if tokenRefreshTask?.id == registration.id {
+            tokenRefreshTask = nil
+        }
+        tokenRefreshLock.unlock()
+    }
+
+    private static func validCachedToken(cgmManager: EversenseCGMManager) -> String? {
+        guard let accessToken = cgmManager.state.accessToken,
+              let expiration = cgmManager.state.accessTokenExpiration,
+              expiration.timeIntervalSinceNow > 0
+        else {
+            return nil
+        }
+
+        return accessToken
+    }
+
+    private static func performTokenRefresh(cgmManager: EversenseCGMManager) async -> String? {
         guard let credentials = cgmManager.keychain.getEversenseCredentials() else {
             logger.error("User not logged in...")
             return nil

@@ -3,7 +3,23 @@ import LoopKit
 extension Eversense365 {
     static let fakeAppVersion = "8.0.4"
     static let logger = EversenseLogger(category: "TransmitterState365")
-    static var sensorIdLength = 0x00
+
+    private static let sensorIdLengthLock = NSLock()
+    private static var _sensorIdLength = 0x00
+
+    static var sensorIdLength: Int {
+        get {
+            sensorIdLengthLock.lock()
+            defer { sensorIdLengthLock.unlock() }
+            // 0x00 = not read from the transmitter yet, 0x0A = default length
+            return _sensorIdLength == 0x00 ? 0x0A : _sensorIdLength
+        }
+        set {
+            sensorIdLengthLock.lock()
+            defer { sensorIdLengthLock.unlock() }
+            _sensorIdLength = newValue
+        }
+    }
 
     static func readGlucoseData(
         cgmManager: EversenseCGMManager,
