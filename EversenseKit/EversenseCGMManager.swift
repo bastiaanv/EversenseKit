@@ -27,6 +27,7 @@ public class EversenseCGMManager: CGMManager {
     internal let keychain = KeychainManager()
 
     private var _state: EversenseCGMState
+    // Innermost lock: taken after dmsQueue, BluetoothManager.stateLock and DMSApi.tokenRefreshLock, never held while calling out
     private let stateLock = NSRecursiveLock()
 
     public var state: EversenseCGMState {
@@ -44,8 +45,9 @@ public class EversenseCGMManager: CGMManager {
 
     public func updateState(_ body: (inout EversenseCGMState) -> Void) {
         stateLock.lock()
-        defer { stateLock.unlock() }
         body(&_state)
+        stateLock.unlock()
+
         notifyStateDidChange()
     }
 
@@ -112,6 +114,8 @@ public class EversenseCGMManager: CGMManager {
     /// Serializes all CGM BLE operations so two heartbeats can never run at the same time.
     private let operationQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.operationQueue")
     var isUploadingDMS = false
+    /// Guarded by `dmsQueue`
+    private var dmsUploadTask: Task<Void, Never>?
 
     public let managerIdentifier: String = "EversenseCGMManager"
 
@@ -127,10 +131,15 @@ public class EversenseCGMManager: CGMManager {
 
         // Migrate username/password
         if let username = state.username, let password = state.password {
-            keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
-            updateState {
-                $0.username = nil
-                $0.password = nil
+            do {
+                try keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
+                updateState {
+                    $0.username = nil
+                    $0.password = nil
+                }
+            } catch {
+                let nsError = error as NSError
+                logger.error("Failed to migrate credentials to keychain - domain: \(nsError.domain), code: \(nsError.code)")
             }
         }
     }
@@ -140,6 +149,11 @@ public class EversenseCGMManager: CGMManager {
         updateState {
             $0.bleNameString = nil
             $0.peripheralIdentifier = nil
+        }
+
+        dmsQueue.sync {
+            dmsUploadTask?.cancel()
+            dmsUploadTask = nil
         }
 
         bluetoothManager.stopScan()
@@ -176,6 +190,13 @@ public class EversenseCGMManager: CGMManager {
 
     public func delete() async {
         cleanup()
+        // The keychain item outlives the manager
+        do {
+            try keychain.setEversenseCredentials(credentials: nil)
+        } catch {
+            let nsError = error as NSError
+            logger.error("Failed to remove keychain credentials - domain: \(nsError.domain), code: \(nsError.code)")
+        }
         await cgmManagerDelegate?.cgmManagerWantsDeletion(self)
     }
 }
@@ -251,6 +272,25 @@ extension EversenseCGMManager {
             return
         }
 
+        // Must run before the read cursor advances, otherwise a crash in between loses these samples for DMS
+        if self.state.shouldUploadToEversenseDMS {
+            // The 365 queues its log as recorded when it reads it
+            if !self.state.is365 {
+                self.enqueueForDMS(samples)
+            }
+
+            // LO and HI stand in for records without a value, so they are not a current value
+            let currentMeasured = samples.last { $0.condition == nil }
+            let task = Task { [weak self] in
+                guard let self else { return }
+                await self.uploadToDMS(currentGlucose: currentMeasured)
+            }
+            self.dmsQueue.sync {
+                self.dmsUploadTask?.cancel()
+                self.dmsUploadTask = task
+            }
+        }
+
         self.updateState { state in
             state.recentGlucoseInMgDl = currentGlucose.glucoseInMgDl
             state.recentGlucoseDateTime = currentGlucose.datetime
@@ -281,33 +321,19 @@ extension EversenseCGMManager {
 
             await delegate.cgmManager(self, hasNew: .newData(newData))
 
-            let sensorID = self.state.sensorId.hexString()
-            if !self.state.sensorId.isEmpty, self.state.sensorStartReportedFor != sensorID {
+            let state = self.state
+            let sensorID = state.sensorId.hexString()
+            if !state.sensorId.isEmpty, state.sensorStartReportedFor != sensorID {
                 let insertionEvent = PersistedCgmEvent(
-                    date: self.state.activatedAt,
+                    date: state.activatedAt,
                     type: .sensorStart,
                     deviceIdentifier: sensorID,
-                    expectedLifetime: self.state.is365 ? .days(365) : .days(180),
+                    expectedLifetime: state.is365 ? .days(365) : .days(180),
                     warmupPeriod: .hours(24)
                 )
                 await delegate.cgmManager(self, hasNew: [insertionEvent])
 
                 self.updateState { $0.sensorStartReportedFor = sensorID }
-            }
-        }
-
-        if self.state.shouldUploadToEversenseDMS {
-            // Queue the freshly-read history before any network work, so a failed or
-            // suspended upload can never discard data that was successfully read.
-            // The 365 queues its log as recorded when it reads it.
-            if !self.state.is365 {
-                self.enqueueForDMS(samples)
-            }
-
-            // LO and HI stand in for records without a value, so they are not a current value
-            let currentMeasured = samples.last { $0.condition == nil }
-            Task {
-                await self.uploadToDMS(currentGlucose: currentMeasured)
             }
         }
     }
@@ -389,12 +415,7 @@ extension EversenseCGMManager {
         _ lastGlucoseTimestamp: Date,
         fullSync: Bool = true
     ) -> [CGMReading]? {
-        // `lastReadTimestamp` is the BLE read cursor and advances on every successful read.
-        // Fall back to the old single cursor / delegate timestamp for migration.
-        let readFrom = state.lastReadTimestamp
-            ?? state.lastUploadedTimestamp
-            ?? state.lastOnlineSync
-            ?? lastGlucoseTimestamp
+        let readFrom = state.lastReadTimestamp ?? lastGlucoseTimestamp
 
         if !state.is365 {
             guard let samples = EversenseE3.readGlucoseData(
@@ -462,17 +483,42 @@ extension KeychainManager {
         }
     }
 
-    func setEversenseCredentials(credentials: Credentials?) {
-        do {
-            try deleteGenericPassword(forService: Self.ServiceKey)
-            guard let session = credentials else {
-                return
-            }
-
-            let sessionData = try JSONEncoder().encode(session)
-            try replaceGenericPassword(sessionData, forService: Self.ServiceKey)
-        } catch {
+    func setEversenseCredentials(credentials: Credentials?, service: String = Self.ServiceKey) throws {
+        guard let credentials else {
+            // LoopKit's delete tolerates "item not found"
+            try deleteGenericPassword(forService: service)
             return
+        }
+
+        let sessionData = try JSONEncoder().encode(credentials)
+        try writeReplacingPrevious(service: service, data: sessionData)
+    }
+
+    func writeReplacingPrevious(service: String, data: Data) throws {
+        try writeReplacingPrevious(
+            data: data,
+            read: { [self] in try? getGenericPasswordForServiceAsData(service) },
+            write: { [self] in try replaceGenericPassword($0, forService: service) },
+            restore: { [self] in try? replaceGenericPassword($0, forService: service) }
+        )
+    }
+
+    // LoopKit's `replaceGenericPassword` deletes before adding, so a failed add would lose the previous item
+    func writeReplacingPrevious(
+        data: Data,
+        read: () -> Data?,
+        write: (Data) throws -> Void,
+        restore: (Data) -> Void
+    ) throws {
+        let previous = read()
+
+        do {
+            try write(data)
+        } catch {
+            if let previous {
+                restore(previous)
+            }
+            throw error
         }
     }
 }

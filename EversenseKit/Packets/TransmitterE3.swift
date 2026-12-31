@@ -3,7 +3,7 @@ import LoopKit
 extension EversenseE3 {
     static let fakeAppVersion = "8.0.1"
     static let logger = EversenseLogger(category: "TransmitterStateE3")
-    static let maxGlucose = 450 // mg/dl
+    static let maxGlucose: UInt16 = 450 // mg/dl
 
     static func readGlucoseData(
         peripheralManager: PeripheralManager,
@@ -23,27 +23,27 @@ extension EversenseE3 {
                 lastGlucoseTimestamp: lastGlucoseTimestamp
             )
 
-            var glucoseHistory: [GetGlucoseLogResponse] = []
-            for index in range.map({ Array($0.from ... $0.to) }) ?? [] {
-                let pageResponse: GetGlucoseLogResponse = try peripheralManager.write(GetGlucoseLogPacket(index: index))
-                if pageResponse.glucoseInMgDl >= maxGlucose {
-                    let message =
-                        "Received invalid Glucose data - value: \(pageResponse.glucoseInMgDl) mg/dl, timestamp sample: \(pageResponse.datetime)"
-                    logger.warning(message)
-                    continue
+            let (glucoseHistory, completed) = range.map {
+                readGlucoseLogPages(from: $0.from, to: $0.to, maxGlucose: maxGlucose) { index in
+                    try peripheralManager.write(GetGlucoseLogPacket(index: index))
                 }
+            } ?? ([], true)
 
-                logger.debug("Datetime: \(pageResponse.datetime), Glucose: \(pageResponse.glucoseInMgDl) mg/dl")
-                glucoseHistory.append(pageResponse)
+            guard completed else {
+                return nil
             }
 
+            var seenDatetimes = Set<Date>()
             var samples = glucoseHistory
                 .filter { $0.datetime > lastGlucoseTimestamp && $0.datetime != mostRecentGlucose.datetime }
                 .sorted { $0.datetime < $1.datetime }
-                .map {
-                    CGMReading(
-                        glucoseInMgDl: $0.glucoseInMgDl,
-                        datetime: $0.datetime,
+                .compactMap { page -> CGMReading? in
+                    guard seenDatetimes.insert(page.datetime).inserted else {
+                        return nil
+                    }
+                    return CGMReading(
+                        glucoseInMgDl: page.glucoseInMgDl,
+                        datetime: page.datetime,
                         trend: nil,
                         raw: ""
                     )
@@ -63,6 +63,43 @@ extension EversenseE3 {
             logger.error("[E3] Something went wrong during readGlucoseData: \(error)")
             return nil
         }
+    }
+
+    static func readGlucoseLogPages(
+        from: UInt32,
+        to: UInt32,
+        maxGlucose: UInt16,
+        fetchPage: (UInt32) throws -> GetGlucoseLogResponse
+    ) -> (pages: [GetGlucoseLogResponse], completed: Bool) {
+        var pages: [GetGlucoseLogResponse] = []
+
+        for index in from ... to {
+            let pageResponse: GetGlucoseLogResponse
+            do {
+                pageResponse = try fetchPage(index)
+            } catch {
+                do {
+                    pageResponse = try fetchPage(index)
+                } catch {
+                    logger.warning(
+                        "[E3] Glucose log page \(index) failed after retry - error: \(error.localizedDescription)"
+                    )
+                    return (pages, false)
+                }
+            }
+
+            if pageResponse.glucoseInMgDl >= maxGlucose {
+                let message =
+                    "Received invalid Glucose data - value: \(pageResponse.glucoseInMgDl) mg/dl, timestamp sample: \(pageResponse.datetime)"
+                logger.warning(message)
+                continue
+            }
+
+            logger.debug("Datetime: \(pageResponse.datetime), Glucose: \(pageResponse.glucoseInMgDl) mg/dl")
+            pages.append(pageResponse)
+        }
+
+        return (pages, true)
     }
 
     private static func getRecentGlucose(peripheralManager: PeripheralManager) -> GetCurrentGlucoseResponse? {
@@ -148,6 +185,7 @@ extension EversenseE3 {
 
                 calibrationMode = isOneCalPhase.value ? .DailySingle : .DailyDual
             } catch {
+                logger.warning("[E3] Failed to read calibration phase, falling back to .Default - error: \(error.localizedDescription)")
                 calibrationMode = .Default
             }
 
@@ -174,6 +212,7 @@ extension EversenseE3 {
             // Get glucose alarms & status
             let glucoseAlarmsStatus: GetGlucoseAlertsAndStatusPacketResonse = try peripheralManager
                 .write(GetGlucoseAlertsAndStatusPacket(currentGlucose: cgmManager.state.recentGlucoseInMgDl ?? 0))
+            // E3 alarm pushes are not handled, so a failing read further down must not hide these
             cgmManager.handleAlarm(alarms: glucoseAlarmsStatus.alarms)
 
             let vibrateMode: GetVibrateModeResponse = try peripheralManager
@@ -305,69 +344,55 @@ extension EversenseE3 {
     static func writeTransmitterSettings(
         peripheralManager: PeripheralManager,
         data: TransmitterSettings
-    ) {
-        do {
-            let _: SetVibrateModeResponse = try peripheralManager.write(SetVibrateModePacket(enabled: data.vibrationMode))
+    ) throws {
+        let _: SetVibrateModeResponse = try peripheralManager.write(SetVibrateModePacket(enabled: data.vibrationMode))
 
-            let _: SetHighGlucoseAlarmEnabledResponse = try peripheralManager
-                .write(SetHighGlucoseAlarmEnabledPacket(enabled: data.glucoseHighEnabled))
-            let _: SetHighGlucoseAlarmResponse = try peripheralManager
-                .write(SetHighGlucoseAlarmPacket(value: data.glucoseHighInMgDl))
-            let _: SetLowGlucoseAlarmResponse = try peripheralManager
-                .write(SetLowGlucoseAlarmPacket(value: data.glucoseLowInMgDl))
+        let _: SetHighGlucoseAlarmEnabledResponse = try peripheralManager
+            .write(SetHighGlucoseAlarmEnabledPacket(enabled: data.glucoseHighEnabled))
+        let _: SetHighGlucoseAlarmResponse = try peripheralManager
+            .write(SetHighGlucoseAlarmPacket(value: data.glucoseHighInMgDl))
+        let _: SetLowGlucoseAlarmResponse = try peripheralManager
+            .write(SetLowGlucoseAlarmPacket(value: data.glucoseLowInMgDl))
 
-            let _: SetRateRisingEnabledResponse = try peripheralManager
-                .write(SetRateRisingEnabledPacket(enabled: data.rateRisingEnabled))
-            let _: SetRateRisingThresholdResponse = try peripheralManager
-                .write(SetRateRisingThresholdPacket(value: data.rateRisingThreshold))
-            let _: SetRateFallingEnabledResponse = try peripheralManager
-                .write(SetRateFallingEnabledPacket(enabled: data.rateFallingEnabled))
-            let _: SetRateFallingThresholdResponse = try peripheralManager
-                .write(SetRateFallingThresholdPacket(value: data.rateFallingThreshold))
+        let _: SetRateRisingEnabledResponse = try peripheralManager
+            .write(SetRateRisingEnabledPacket(enabled: data.rateRisingEnabled))
+        let _: SetRateRisingThresholdResponse = try peripheralManager
+            .write(SetRateRisingThresholdPacket(value: data.rateRisingThreshold))
+        let _: SetRateFallingEnabledResponse = try peripheralManager
+            .write(SetRateFallingEnabledPacket(enabled: data.rateFallingEnabled))
+        let _: SetRateFallingThresholdResponse = try peripheralManager
+            .write(SetRateFallingThresholdPacket(value: data.rateFallingThreshold))
 
-            let _: SetPredictionHighEnabledResponse = try peripheralManager
-                .write(SetPredictionHighEnabledPacket(enabled: data.predictiveHighEnabled))
-            let _: SetPredictionHighTimeResponse = try peripheralManager
-                .write(SetPredictionHighTimePacket(time: data.predictiveHighTime))
-            let _: SetPredictionHighThresholdResponse = try peripheralManager
-                .write(SetPredictionHighThresholdPacket(value: data.predictiveHighThreshold))
-            let _: SetPredictionLowEnabledResponse = try peripheralManager
-                .write(SetPredictionLowEnabledPacket(enabled: data.predictiveLowEnabled))
-            let _: SetPredictionLowTimeResponse = try peripheralManager
-                .write(SetPredictionLowTimePacket(time: data.predictiveLowTime))
-            let _: SetPredictionLowThresholdResponse = try peripheralManager
-                .write(SetPredictionLowThresholdPacket(value: data.predictiveLowThreshold))
+        let _: SetPredictionHighEnabledResponse = try peripheralManager
+            .write(SetPredictionHighEnabledPacket(enabled: data.predictiveHighEnabled))
+        let _: SetPredictionHighTimeResponse = try peripheralManager
+            .write(SetPredictionHighTimePacket(time: data.predictiveHighTime))
+        let _: SetPredictionHighThresholdResponse = try peripheralManager
+            .write(SetPredictionHighThresholdPacket(value: data.predictiveHighThreshold))
+        let _: SetPredictionLowEnabledResponse = try peripheralManager
+            .write(SetPredictionLowEnabledPacket(enabled: data.predictiveLowEnabled))
+        let _: SetPredictionLowTimeResponse = try peripheralManager
+            .write(SetPredictionLowTimePacket(time: data.predictiveLowTime))
+        let _: SetPredictionLowThresholdResponse = try peripheralManager
+            .write(SetPredictionLowThresholdPacket(value: data.predictiveLowThreshold))
 
-            let _: SetBleDisconnectResponse = try peripheralManager.write(SetBleDisconnectPacket(interval: data.bleDisconnect))
-            let _: SetLowGlucoseRepeatIntervalResponse = try peripheralManager
-                .write(SetLowGlucoseRepeatIntervalDayPacket(interval: data.repeatAlarmLow))
-            let _: SetLowGlucoseRepeatIntervalResponse = try peripheralManager
-                .write(SetLowGlucoseRepeatIntervalNightPacket(interval: data.repeatAlarmLow))
-            let _: SetHighGlucoseRepeatIntervalResponse = try peripheralManager
-                .write(SetHighGlucoseRepeatIntervalDayPacket(interval: data.repeatAlarmHigh))
-            let _: SetHighGlucoseRepeatIntervalResponse = try peripheralManager
-                .write(SetHighGlucoseRepeatIntervalNightPacket(interval: data.repeatAlarmHigh))
+        let _: SetBleDisconnectResponse = try peripheralManager.write(SetBleDisconnectPacket(interval: data.bleDisconnect))
+        let _: SetLowGlucoseRepeatIntervalResponse = try peripheralManager
+            .write(SetLowGlucoseRepeatIntervalDayPacket(interval: data.repeatAlarmLow))
+        let _: SetLowGlucoseRepeatIntervalResponse = try peripheralManager
+            .write(SetLowGlucoseRepeatIntervalNightPacket(interval: data.repeatAlarmLow))
+        let _: SetHighGlucoseRepeatIntervalResponse = try peripheralManager
+            .write(SetHighGlucoseRepeatIntervalDayPacket(interval: data.repeatAlarmHigh))
+        let _: SetHighGlucoseRepeatIntervalResponse = try peripheralManager
+            .write(SetHighGlucoseRepeatIntervalNightPacket(interval: data.repeatAlarmHigh))
 
-            logger.info("[E3] Transmitter settings have been written - timestamp: \(Date.now)")
-        } catch {
-            logger.error("[E3] Something went wrong during setting transmitter settings: \(error)")
-        }
+        logger.info("[E3] Transmitter settings have been written - timestamp: \(Date.now)")
     }
 
-    static func handleError(data: Data) {
-        guard data.count >= 4 else {
-            logger.error("Invalid error response length - length: \(data.count), data: \(data.hexString())")
-            return
-        }
-
-        let code = (UInt16(data[3]) << 8) | UInt16(data[2])
-        guard let error = CommandError(rawValue: code) else {
-            logger.error("Received unknown error - code: \(code), data: \(data.hexString())")
-            return
-        }
-
-        // TODO: Emit error
-        logger.warning("Received error from transmitter - error: \(error), data: \(data.hexString())")
+    static func handleError(data: Data) -> TransmitterError {
+        let error = TransmitterError.parseErrorResponse(data: data)
+        logger.warning("[E3] Received error from transmitter - \(error.localizedDescription)")
+        return error
     }
 
     static func calibrateSensors(cgmManager: EversenseCGMManager, glucoseInMgDl: UInt16, timestamp: Date) throws {

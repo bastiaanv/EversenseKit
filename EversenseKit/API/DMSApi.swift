@@ -2,6 +2,23 @@ import Foundation
 import LoopKit
 import UIKit
 
+enum DMSApiError: Error, LocalizedError {
+    case notAuthenticated
+    case invalidURL
+    case rejected(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notAuthenticated:
+            return "Not authenticated - sign in to Eversense DMS first"
+        case .invalidURL:
+            return "Could not create request URL"
+        case let .rejected(reason):
+            return "Eversense rejected the request: \(reason)"
+        }
+    }
+}
+
 enum DMSUploadResult: Equatable {
     case success
     /// The server understood the request but did not accept the data (HTTP error or business error).
@@ -657,13 +674,7 @@ enum DMSApi {
             return .rejected("HTTP \(http.statusCode): \(body)")
         }
 
-        guard ecmsEnvelope, let envelope = try? JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data) else {
-            return .success
-        }
-
-        guard envelope.success != false else {
-            let reasons = (envelope.errors ?? []).map(\.summary).filter { !$0.isEmpty }
-            let message = reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")
+        if ecmsEnvelope, let message = rejectionReason(in: data) {
             logger.error("ECMS rejected request: \(message) (response: \(body))")
             return .rejected(message)
         }
@@ -671,106 +682,110 @@ enum DMSApi {
         return .success
     }
 
-    public static func updateFollowers(cgmManager: EversenseCGMManager) async -> [NowFollowerUI] {
+    public static func updateFollowers(cgmManager: EversenseCGMManager) async throws -> [NowFollowerUI] {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
-            return []
+            throw DMSApiError.notAuthenticated
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
-            return await getNowAppFollowers(token: token, ecmsUrl: ecmsUrl)
+            return try await getNowAppFollowers(token: token, ecmsUrl: ecmsUrl)
         }
 
-        return await getLegacyFollowers(cgmManager: cgmManager, token: token)
+        return try await getLegacyFollowers(cgmManager: cgmManager, token: token)
     }
 
-    private static func getNowAppFollowers(token: String, ecmsUrl: String) async -> [NowFollowerUI] {
-        do {
-            guard
-                let urlActive = URL(string: "\(ecmsUrl)api/v1/NowApp/GetActiveNowUserList"),
-                let urlPending = URL(string: "\(ecmsUrl)api/v1/NowApp/GetPendingNowUserList")
-            else {
-                logger.error("Could not create NowApp URL...")
-                return []
-            }
-
-            let activeData = try await authorizedGET(url: urlActive, token: token)
-            let pendingData = try await authorizedGET(url: urlPending, token: token)
-
-            let active = try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: activeData)
-            let pending = try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: pendingData)
-
-            let followers = (active.data ?? []).map {
-                NowFollowerUI(
-                    FollowerEmail: $0.followerEmail,
-                    ReferenceName: $0.referenceName,
-                    isPending: false
-                )
-            }
-            let pendingFollowers = (pending.data ?? []).map {
-                NowFollowerUI(
-                    FollowerEmail: $0.followerEmail,
-                    ReferenceName: $0.referenceName,
-                    isPending: true
-                )
-            }
-
-            return followers + pendingFollowers
-        } catch {
-            logger.error("Failed to get NowApp followers: \(error.localizedDescription)")
-            return []
+    private static func getNowAppFollowers(token: String, ecmsUrl: String) async throws -> [NowFollowerUI] {
+        guard
+            let urlActive = URL(string: "\(ecmsUrl)api/v1/NowApp/GetActiveNowUserList"),
+            let urlPending = URL(string: "\(ecmsUrl)api/v1/NowApp/GetPendingNowUserList")
+        else {
+            logger.error("Could not create NowApp URL...")
+            throw DMSApiError.invalidURL
         }
-    }
 
-    private static func getLegacyFollowers(cgmManager: EversenseCGMManager, token: String) async -> [NowFollowerUI] {
-        do {
-            guard let urlFollowers = URL(string: "\(cgmManager.state.apiZone.careUrl)GetMyFollowerPatientList") else {
-                logger.error("Could not create follower URL...")
-                return []
-            }
+        let activeData = try await authorizedGET(url: urlActive, token: token)
+        let pendingData = try await authorizedGET(url: urlPending, token: token)
 
-            guard let urlPending = URL(string: "\(cgmManager.state.apiZone.careUrl)GetMyPendingFollowerPatientList")
-            else {
-                logger.error("Could not create URL...")
-                return []
-            }
-
-            let dataFollower = try await authorizedGET(url: urlFollowers, token: token)
-            let dataPending = try await authorizedGET(url: urlPending, token: token)
-
-            let followers = (try JSONDecoder().decode([NowFollower].self, from: dataFollower)).map {
-                NowFollowerUI(
-                    FollowerEmail: $0.FollowerEmail,
-                    ReferenceName: $0.ReferenceName,
-                    isPending: false
-                )
-            }
-            let pending = (try JSONDecoder().decode([NowFollower].self, from: dataPending)).map {
-                NowFollowerUI(
-                    FollowerEmail: $0.FollowerEmail,
-                    ReferenceName: $0.ReferenceName,
-                    isPending: true
-                )
-            }
-
-            return followers + pending
-        } catch {
-            logger.error("Failed to get patient followers: \(error.localizedDescription)")
-            return []
+        let followers = try decodeNowUsers(from: activeData).map {
+            NowFollowerUI(
+                FollowerEmail: $0.followerEmail,
+                ReferenceName: $0.referenceName,
+                isPending: false
+            )
         }
+        let pendingFollowers = try decodeNowUsers(from: pendingData).map {
+            NowFollowerUI(
+                FollowerEmail: $0.followerEmail,
+                ReferenceName: $0.referenceName,
+                isPending: true
+            )
+        }
+
+        return followers + pendingFollowers
     }
 
-    public static func inviteFollower(cgmManager: EversenseCGMManager, fullName: String, email: String) async {
+    static func decodeNowUsers(from data: Data) throws -> [NowUser] {
+        if let reason = rejectionReason(in: data) {
+            throw DMSApiError.rejected(reason)
+        }
+
+        return try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: data).data ?? []
+    }
+
+    static func rejectionReason(in data: Data) -> String? {
+        guard let envelope = try? JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data), envelope.success == false else {
+            return nil
+        }
+
+        let reasons = (envelope.errors ?? []).map(\.summary).filter { !$0.isEmpty }
+        return reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")
+    }
+
+    private static func getLegacyFollowers(cgmManager: EversenseCGMManager, token: String) async throws -> [NowFollowerUI] {
+        guard let urlFollowers = URL(string: "\(cgmManager.state.apiZone.careUrl)GetMyFollowerPatientList") else {
+            logger.error("Could not create follower URL...")
+            throw DMSApiError.invalidURL
+        }
+
+        guard let urlPending = URL(string: "\(cgmManager.state.apiZone.careUrl)GetMyPendingFollowerPatientList")
+        else {
+            logger.error("Could not create URL...")
+            throw DMSApiError.invalidURL
+        }
+
+        let dataFollower = try await authorizedGET(url: urlFollowers, token: token)
+        let dataPending = try await authorizedGET(url: urlPending, token: token)
+
+        let followers = try JSONDecoder().decode([NowFollower].self, from: dataFollower).map {
+            NowFollowerUI(
+                FollowerEmail: $0.FollowerEmail,
+                ReferenceName: $0.ReferenceName,
+                isPending: false
+            )
+        }
+        let pending = try JSONDecoder().decode([NowFollower].self, from: dataPending).map {
+            NowFollowerUI(
+                FollowerEmail: $0.FollowerEmail,
+                ReferenceName: $0.ReferenceName,
+                isPending: true
+            )
+        }
+
+        return followers + pending
+    }
+
+    public static func inviteFollower(cgmManager: EversenseCGMManager, fullName: String, email: String) async throws {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
-            return
+            throw DMSApiError.notAuthenticated
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             guard let url = URL(string: "\(ecmsUrl)api/v1/NowApp/Invite") else {
                 logger.error("Could not create URL...")
-                return
+                throw DMSApiError.invalidURL
             }
 
-            await doAuthorizedRequest(
+            try await doAuthorizedRequest(
                 method: "PUT",
                 url: url,
                 token: token,
@@ -781,6 +796,7 @@ enum DMSApi {
                         SenderEmail: email
                     )
                 ),
+                ecmsEnvelope: true,
                 errorContext: "NowApp/Invite"
             )
             return
@@ -792,28 +808,29 @@ enum DMSApi {
             )
         else {
             logger.error("Could not create URL...")
-            return
+            throw DMSApiError.invalidURL
         }
 
-        await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "PutVerificationCode_V2")
+        try await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, ecmsEnvelope: false, errorContext: "PutVerificationCode_V2")
     }
 
-    public static func removeFollower(cgmManager: EversenseCGMManager, email: String) async {
+    public static func removeFollower(cgmManager: EversenseCGMManager, email: String) async throws {
         guard let token = await getAccessToken(cgmManager: cgmManager) else {
-            return
+            throw DMSApiError.notAuthenticated
         }
 
         if let ecmsUrl = cgmManager.state.apiZone.ecmsUrl {
             guard let url = URL(string: "\(ecmsUrl)api/v1/NowApp/UpdateStatus") else {
                 logger.error("Could not create URL...")
-                return
+                throw DMSApiError.invalidURL
             }
 
-            await doAuthorizedRequest(
+            try await doAuthorizedRequest(
                 method: "PUT",
                 url: url,
                 token: token,
                 body: NowAppUpdateStatusRequest(status: 2, followerEmail: email),
+                ecmsEnvelope: true,
                 errorContext: "NowApp/UpdateStatus"
             )
             return
@@ -822,10 +839,10 @@ enum DMSApi {
         guard let url = URL(string: "\(cgmManager.state.apiZone.careUrl)UpdateStatus?FollowerEmail=\(email)&Status=2")
         else {
             logger.error("Could not create URL...")
-            return
+            throw DMSApiError.invalidURL
         }
 
-        await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, errorContext: "UpdateStatus")
+        try await doAuthorizedRequest(method: "POST", url: url, token: token, body: nil, ecmsEnvelope: false, errorContext: "UpdateStatus")
     }
 
     private static func authorizedGET(url: URL, token: String) async throws -> Data {
@@ -845,15 +862,15 @@ enum DMSApi {
         return data
     }
 
-    private static func doAuthorizedRequest(method: String, url: URL, token: String, body: (any Encodable)?, errorContext: String) async {
+    private static func doAuthorizedRequest(method: String, url: URL, token: String, body: (any Encodable)?, ecmsEnvelope: Bool, errorContext: String) async throws {
         do {
             var request = URLRequest(url: url)
             request.httpMethod = method
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
             if let body {
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = try JSONEncoder().encode(body)
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             }
 
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -862,22 +879,85 @@ enum DMSApi {
                     "Got invalid response from \(errorContext): \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
 
                 logger.error(message)
-                return
+                throw URLError(.badServerResponse)
             }
 
+            if ecmsEnvelope, let reason = rejectionReason(in: data) {
+                throw DMSApiError.rejected(reason)
+            }
         } catch {
             logger.error("Failed to \(errorContext): \(error.localizedDescription)")
+            throw error
         }
     }
 
-    private static func getAccessToken(cgmManager: EversenseCGMManager) async -> String? {
-        let accessToken = cgmManager.state.accessToken
-        let expiration = cgmManager.state.accessTokenExpiration
+    private static let tokenRefreshLock = NSLock()
+    private static var tokenRefreshTask: (id: UUID, task: Task<String?, Never>)?
 
-        if let accessToken, let expiration, expiration.timeIntervalSinceNow > 0 {
-            return accessToken
+    private struct TokenRefreshRegistration {
+        let id: UUID
+        let task: Task<String?, Never>
+    }
+
+    private static func getAccessToken(cgmManager: EversenseCGMManager) async -> String? {
+        if let token = validCachedToken(cgmManager: cgmManager) {
+            return token
         }
 
+        let (cachedToken, registration) = beginTokenRefresh(cgmManager: cgmManager)
+        guard let registration else {
+            return cachedToken
+        }
+
+        let result = await registration.task.value
+        finishTokenRefresh(registration)
+
+        return result
+    }
+
+    private static func beginTokenRefresh(
+        cgmManager: EversenseCGMManager
+    ) -> (cachedToken: String?, registration: TokenRefreshRegistration?) {
+        tokenRefreshLock.lock()
+        defer { tokenRefreshLock.unlock() }
+
+        if let token = validCachedToken(cgmManager: cgmManager) {
+            return (token, nil)
+        }
+
+        if let existing = tokenRefreshTask {
+            return (nil, TokenRefreshRegistration(id: existing.id, task: existing.task))
+        }
+
+        let id = UUID()
+        let task = Task<String?, Never> {
+            await Self.performTokenRefresh(cgmManager: cgmManager)
+        }
+        tokenRefreshTask = (id, task)
+
+        return (nil, TokenRefreshRegistration(id: id, task: task))
+    }
+
+    private static func finishTokenRefresh(_ registration: TokenRefreshRegistration) {
+        tokenRefreshLock.lock()
+        if tokenRefreshTask?.id == registration.id {
+            tokenRefreshTask = nil
+        }
+        tokenRefreshLock.unlock()
+    }
+
+    private static func validCachedToken(cgmManager: EversenseCGMManager) -> String? {
+        guard let accessToken = cgmManager.state.accessToken,
+              let expiration = cgmManager.state.accessTokenExpiration,
+              expiration.timeIntervalSinceNow > 0
+        else {
+            return nil
+        }
+
+        return accessToken
+    }
+
+    private static func performTokenRefresh(cgmManager: EversenseCGMManager) async -> String? {
         guard let credentials = cgmManager.keychain.getEversenseCredentials() else {
             logger.error("User not logged in...")
             return nil
@@ -889,9 +969,15 @@ enum DMSApi {
                 username: credentials.username,
                 password: credentials.password
             )
+
+            guard let expiration = response.tokenExpiration else {
+                logger.error("Auth response had a non-positive expires_in - not caching token")
+                return nil
+            }
+
             cgmManager.updateState {
                 $0.accessToken = response.accessToken
-                $0.accessTokenExpiration = Date.now.addingTimeInterval(.seconds(Double(response.expiresIn)))
+                $0.accessTokenExpiration = expiration
             }
 
             return response.accessToken

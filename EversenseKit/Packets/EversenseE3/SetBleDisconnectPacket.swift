@@ -18,9 +18,11 @@ extension EversenseE3 {
         }
 
         func getRequestData() -> Data {
-            CommandOperations.writeTwoByteSerialFlashRegister(
+            // UInt16(Double) traps on NaN and outside 0...65535
+            let seconds = interval.isFinite ? min(max(interval, 0), Double(UInt16.max)) : 0
+            return CommandOperations.writeTwoByteSerialFlashRegister(
                 memoryAddress: FlashMemory.bleDisconnect,
-                data: BinaryOperations.dataFrom16Bits(value: UInt16(interval))
+                data: BinaryOperations.dataFrom16Bits(value: UInt16(seconds))
             )
         }
 

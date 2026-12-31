@@ -7,7 +7,7 @@ enum AuthenticationApi {
     static func login(cgmManager: EversenseCGMManager, username: String, password: String) async throws -> AuthResponse {
         guard let url = URL(string: cgmManager.state.apiZone.tokenUrl) else {
             logger.error("Could not create URL...")
-            throw NSError(domain: "Could not create URL...", code: -1)
+            throw EversenseError.invalidURL
         }
 
         do {
@@ -28,11 +28,9 @@ enum AuthenticationApi {
 
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-                let message =
-                    "Got invalid response from Authentication: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
-
-                logger.error(message)
-                throw NSError(domain: message, code: -1)
+                let reason =
+                    "HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
+                throw EversenseError.authenticationFailed(reason: reason)
             }
 
             logger.debug("Login completed!")

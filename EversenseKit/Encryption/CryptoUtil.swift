@@ -15,6 +15,8 @@ class CryptoUtil {
     private var salt: Data?
     private var sessionKey: SymmetricKey?
 
+    private let cryptoLock = NSLock()
+
     func generateSession(fleetKey: String) -> (SymmetricKey, Data)? {
         guard let publicKey = getPublicKey() else {
             return nil
@@ -68,34 +70,39 @@ class CryptoUtil {
     }
 
     func generateSessionKey(sessionPublicKey: Data, privateKey: Data, salt: Data) throws {
-        messageCount = 1
-        self.salt = salt
-
         let publicKey = try P256.KeyAgreement.PublicKey(rawRepresentation: sessionPublicKey)
         let privateKey = try P256.KeyAgreement.PrivateKey(derRepresentation: privateKey)
         let secret = try privateKey.sharedSecretFromKeyAgreement(with: publicKey)
 
+        cryptoLock.lock()
+        defer { cryptoLock.unlock() }
+        messageCount = 1
+        self.salt = salt
         sessionKey = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: salt, outputByteCount: 16)
     }
 
     func encrypt(data: Data) -> Data {
+        cryptoLock.lock()
         guard let sessionKey = sessionKey else {
+            cryptoLock.unlock()
             logger.error("[encrypt] No sessionKey stored...")
             return Data()
         }
 
         guard let salt = salt else {
+            cryptoLock.unlock()
             logger.error("[encrypt] No salt stored...")
             return Data()
         }
 
-        do {
-            let i = Int64(messageCount) & 0x3FFF
-            messageCount += 1
-            if messageCount == 0x3FFF {
-                messageCount = 1
-            }
+        let i = Int64(messageCount) & 0x3FFF
+        messageCount += 1
+        if messageCount == 0x3FFF {
+            messageCount = 1
+        }
+        cryptoLock.unlock()
 
+        do {
             let s = BinaryOperations.dataFrom16Bits(value: UInt16(i) << 2)
 
             let ccm = try AESCCM(
@@ -123,15 +130,19 @@ class CryptoUtil {
             return Data()
         }
 
+        cryptoLock.lock()
         guard let sessionKey = sessionKey else {
+            cryptoLock.unlock()
             logger.error("[decrypt] No sessionKey stored...")
             return Data()
         }
 
         guard let salt = salt else {
+            cryptoLock.unlock()
             logger.error("[decrypt] No salt stored...")
             return Data()
         }
+        cryptoLock.unlock()
 
         do {
             let cipherText = Data(data.subdata(in: 2 ..< data.count))
@@ -193,6 +204,11 @@ class CryptoUtil {
         }
 
         do {
+            guard decryptedData.count >= 64 else {
+                logger.error("Decrypted fleet key too short for a public key - count: \(decryptedData.count)")
+                return nil
+            }
+
             let publicKeyData = Data(decryptedData[0 ..< 64])
             return try P256.KeyAgreement.PublicKey(rawRepresentation: publicKeyData)
         } catch {

@@ -20,7 +20,7 @@ extension EversenseE3 {
         func getRequestData() -> Data {
             CommandOperations.writeSingleByteSerialFlashRegister(
                 memoryAddress: FlashMemory.highGlucoseAlarmRepeatIntervalNight,
-                data: Data([UInt8(interval.minutes)])
+                data: Data([interval.clampedMinutes])
             )
         }
 

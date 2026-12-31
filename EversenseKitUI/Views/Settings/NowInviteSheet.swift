@@ -35,6 +35,15 @@ struct NowInviteSheet: View {
                 }
 
                 Spacer()
+
+                if !viewModel.error.isEmpty {
+                    Text(viewModel.error)
+                        .foregroundStyle(.red)
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                        .padding([.horizontal])
+                }
+
                 Button(action: viewModel.save) {
                     if viewModel.isLoading {
                         ActivityIndicator(isAnimating: .constant(true), style: .medium)

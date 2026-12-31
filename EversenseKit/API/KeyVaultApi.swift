@@ -13,7 +13,7 @@ enum KeyVaultApi {
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.keyVaultUrl)/GetTxFleetSecret?\(message)") else {
             logger.error("Could not create URL...")
-            throw NSError(domain: "Could not create URL...", code: -1)
+            throw EversenseError.invalidURL
         }
 
         var request = URLRequest(url: url)
@@ -26,7 +26,7 @@ enum KeyVaultApi {
                 .error(
                     "Got invalid response from KeyVault: \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
                 )
-            throw NSError(domain: message, code: -1)
+            throw EversenseError.fleetSecretRequestFailed(statusCode: (response as? HTTPURLResponse)?.statusCode)
         }
 
         return try JSONDecoder().decode(SecureKeyResponse.self, from: data)
