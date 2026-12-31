@@ -82,11 +82,8 @@ struct ErrorSurfacingTests {
     @Test func decodeECMSArrayThrowsOnRejectedEnvelope() {
         let json = #"{"success": false, "errors": [{"fieldName": "data", "description": "bad"}]}"#
 
-        do {
+        #expect(throws: EversenseError.ecmsRejected(reasons: ["data: bad"])) {
             _ = try LenientDecoding.decodeECMSArray(Record.self, from: Data(json.utf8))
-            Issue.record("Expected the rejected envelope to throw")
-        } catch {
-            #expect((error as NSError).domain == "ECMS rejected request")
         }
     }
 

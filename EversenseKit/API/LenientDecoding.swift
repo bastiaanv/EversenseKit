@@ -28,11 +28,7 @@ enum LenientDecoding {
         let envelope = try JSONDecoder().decode(ECMSEnvelopeStatus.self, from: data)
         guard envelope.success != false else {
             let reasons = (envelope.errors ?? []).map(\.summary).filter { !$0.isEmpty }
-            throw NSError(
-                domain: "ECMS rejected request",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")]
-            )
+            throw EversenseError.ecmsRejected(reasons: reasons)
         }
 
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
