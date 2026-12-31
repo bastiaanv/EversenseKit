@@ -114,6 +114,8 @@ public class EversenseCGMManager: CGMManager {
     /// Serializes all CGM BLE operations so two heartbeats can never run at the same time.
     private let operationQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.operationQueue")
     var isUploadingDMS = false
+    /// Guarded by `dmsQueue`
+    private var dmsUploadTask: Task<Void, Never>?
 
     public let managerIdentifier: String = "EversenseCGMManager"
 
@@ -147,6 +149,11 @@ public class EversenseCGMManager: CGMManager {
         updateState {
             $0.bleNameString = nil
             $0.peripheralIdentifier = nil
+        }
+
+        dmsQueue.sync {
+            dmsUploadTask?.cancel()
+            dmsUploadTask = nil
         }
 
         bluetoothManager.stopScan()
@@ -183,6 +190,13 @@ public class EversenseCGMManager: CGMManager {
 
     public func delete() async {
         cleanup()
+        // The keychain item outlives the manager
+        do {
+            try keychain.setEversenseCredentials(credentials: nil)
+        } catch {
+            let nsError = error as NSError
+            logger.error("Failed to remove keychain credentials - domain: \(nsError.domain), code: \(nsError.code)")
+        }
         await cgmManagerDelegate?.cgmManagerWantsDeletion(self)
     }
 }
@@ -258,6 +272,20 @@ extension EversenseCGMManager {
             return
         }
 
+        // Must run before the read cursor advances, otherwise a crash in between loses these samples for DMS
+        if self.state.shouldUploadToEversenseDMS {
+            self.enqueueForDMS(samples)
+
+            let task = Task { [weak self] in
+                guard let self else { return }
+                await self.uploadToDMS(currentGlucose: currentGlucose)
+            }
+            self.dmsQueue.sync {
+                self.dmsUploadTask?.cancel()
+                self.dmsUploadTask = task
+            }
+        }
+
         self.updateState { state in
             state.recentGlucoseInMgDl = currentGlucose.glucoseInMgDl
             state.recentGlucoseDateTime = currentGlucose.datetime
@@ -286,28 +314,19 @@ extension EversenseCGMManager {
 
             await delegate.cgmManager(self, hasNew: .newData(newData))
 
-            let sensorID = self.state.sensorId.hexString()
-            if !self.state.sensorId.isEmpty, self.state.sensorStartReportedFor != sensorID {
+            let state = self.state
+            let sensorID = state.sensorId.hexString()
+            if !state.sensorId.isEmpty, state.sensorStartReportedFor != sensorID {
                 let insertionEvent = PersistedCgmEvent(
-                    date: self.state.activatedAt,
+                    date: state.activatedAt,
                     type: .sensorStart,
                     deviceIdentifier: sensorID,
-                    expectedLifetime: self.state.is365 ? .days(365) : .days(180),
+                    expectedLifetime: state.is365 ? .days(365) : .days(180),
                     warmupPeriod: .hours(24)
                 )
                 await delegate.cgmManager(self, hasNew: [insertionEvent])
 
                 self.updateState { $0.sensorStartReportedFor = sensorID }
-            }
-        }
-
-        if self.state.shouldUploadToEversenseDMS {
-            // Queue the freshly-read history before any network work, so a failed or
-            // suspended upload can never discard data that was successfully read.
-            self.enqueueForDMS(samples)
-
-            Task {
-                await self.uploadToDMS(currentGlucose: currentGlucose)
             }
         }
     }
@@ -389,12 +408,7 @@ extension EversenseCGMManager {
         _ lastGlucoseTimestamp: Date,
         fullSync: Bool = true
     ) -> [CGMReading]? {
-        // `lastReadTimestamp` is the BLE read cursor and advances on every successful read.
-        // Fall back to the old single cursor / delegate timestamp for migration.
-        let readFrom = state.lastReadTimestamp
-            ?? state.lastUploadedTimestamp
-            ?? state.lastOnlineSync
-            ?? lastGlucoseTimestamp
+        let readFrom = state.lastReadTimestamp ?? lastGlucoseTimestamp
 
         if !state.is365 {
             guard let samples = EversenseE3.readGlucoseData(
