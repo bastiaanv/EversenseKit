@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.rateRisingThreshold)
         }
 
-        func parseResponse(data: Data) -> GetRateRisingThresholdResponse {
+        func parseResponse(data: Data) throws -> GetRateRisingThresholdResponse {
             guard data.count >= start + 1 else {
                 logger.error("Rate rising threshold response too short - count: \(data.count)")
-                return GetRateRisingThresholdResponse(value: 0)
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetRateRisingThresholdResponse(

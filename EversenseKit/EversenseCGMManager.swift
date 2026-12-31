@@ -27,11 +27,7 @@ public class EversenseCGMManager: CGMManager {
     internal let keychain = KeychainManager()
 
     private var _state: EversenseCGMState
-    /// Project-wide lock order (everything nests into `stateLock`, never
-    /// reversed): `dmsQueue` → `stateLock`, `BluetoothManager.stateLock` →
-    /// `stateLock`, `DMSApi.tokenRefreshLock` → `stateLock`. `stateLock` itself
-    /// is never held while calling observers, delegates, BLE or the DMS queue:
-    /// snapshots are taken under the lock and used after it is released.
+    // Innermost lock: taken after dmsQueue, BluetoothManager.stateLock and DMSApi.tokenRefreshLock, never held while calling out
     private let stateLock = NSRecursiveLock()
 
     public var state: EversenseCGMState {
@@ -52,9 +48,6 @@ public class EversenseCGMManager: CGMManager {
         body(&_state)
         stateLock.unlock()
 
-        // Observers and delegates are notified outside the lock: they may call
-        // back into this manager or wait on other queues, and holding `stateLock`
-        // across their callbacks would deadlock.
         notifyStateDidChange()
     }
 
@@ -115,19 +108,8 @@ public class EversenseCGMManager: CGMManager {
         }
     }
 
-    public var delegateQueue: DispatchQueue! {
-        get {
-            delegate.queue
-        }
-        set {
-            delegate.queue = newValue
-        }
-    }
-
     let delegate = WeakSynchronizedDelegate<CGMManagerDelegate>()
     private let stateObservers = WeakSynchronizedSet<StateObserver>()
-    /// DMS work queue. Lock order: `dmsQueue` → `stateLock` (blocks on this
-    /// queue may take the state lock; never the reverse).
     let dmsQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.dmsQueue")
     /// Serializes all CGM BLE operations so two heartbeats can never run at the same time.
     private let operationQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.operationQueue")
@@ -297,7 +279,7 @@ extension EversenseCGMManager {
                 )
             }
 
-            delegate.cgmManager(self, hasNew: .newData(newData))
+            await delegate.cgmManager(self, hasNew: .newData(newData))
 
             let sensorID = self.state.sensorId.hexString()
             if !self.state.sensorId.isEmpty, self.state.sensorStartReportedFor != sensorID {
@@ -308,7 +290,7 @@ extension EversenseCGMManager {
                     expectedLifetime: self.state.is365 ? .days(365) : .days(180),
                     warmupPeriod: .hours(24)
                 )
-                delegate.cgmManager(self, hasNew: [insertionEvent])
+                await delegate.cgmManager(self, hasNew: [insertionEvent])
 
                 self.updateState { $0.sensorStartReportedFor = sensorID }
             }
@@ -333,11 +315,8 @@ extension EversenseCGMManager {
                     return
                 }
 
-                // issueAlert is async in LoopKit's current API; issue in order.
-                Task {
-                    for alarm in newAlarms {
-                        await delegate.issueAlert(alarm.code.alarm)
-                    }
+                for alarm in newAlarms {
+                    await delegate.issueAlert(alarm.code.alarm)
                 }
             }
         }
@@ -351,7 +330,7 @@ extension EversenseCGMManager {
         )
         if !events.isEmpty {
             delegate.notify { delegate in
-                delegate?.cgmManager(self, hasNew: events)
+                await delegate?.cgmManager(self, hasNew: events)
             }
         }
 
@@ -460,7 +439,7 @@ extension EversenseCGMManager {
                 return
             }
 
-            cgmManagerDelegate.cgmManagerDidUpdateState(self)
+            await cgmManagerDelegate.cgmManagerDidUpdateState(self)
             cgmManagerDelegate.cgmManager(self, didUpdate: self.cgmManagerStatus)
         }
     }

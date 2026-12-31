@@ -6,9 +6,6 @@ class EversenseLogger {
     private let logger: Logger
     private let writer = EversenseLogWriter.shared
 
-    /// The manager whose delegate receives device log entries. Assigned once by
-    /// `EversenseCGMManager.init` but read from every logging thread, so access
-    /// is serialized here instead of relying on the write happening first.
     private static let cgmManagerLock = NSLock()
     private static var _cgmManager: EversenseCGMManager?
 
@@ -76,8 +73,6 @@ class EversenseLogger {
         // Dynamic content is potentially sensitive: `.private` keeps it out of unified-logging collection unless the user allows private data.
         logger.debug("\(message, privacy: .private)")
         Self.capture(message)
-        writeToFile(message, .debug)
-        writeToCgmManager(message, .debug, type: type)
     }
 
     public func info(

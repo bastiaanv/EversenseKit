@@ -45,11 +45,23 @@ enum DMSApi {
                 return .other("Could not create URL")
             }
 
+            let ecmsBody = await ECMSAppUpsertRequest(
+                appData: .init(
+                    appName: "MMA", // Server contract: first-party name, not the host app.
+                    appOSVersion: UIDevice.current.systemVersion,
+                    appOs: "iOS",
+                    appReserveField1: Self.generateLocaleTimezone(),
+                    appVersion: hostApp.version,
+                    deviceType: Self.getDeviceType(),
+                    isActive: true
+                )
+            )
+
             return await doUploadRequest(
                 cgmManager: cgmManager,
                 method: "PUT",
                 url: url,
-                body: UploadAppDataRequest(AppData: [body]),
+                body: ecmsBody,
                 ecmsEnvelope: true
             )
         }
@@ -78,11 +90,23 @@ enum DMSApi {
                 return .other("Could not create URL")
             }
 
+            let ecmsBody = ECMSCurrentGlucoseValuesUpsertRequest(
+                currentGlucoseValuesData: .init(
+                    currentGlucose: Int(reading.glucoseInMgDl),
+                    cgTime: dateFormatter.string(from: reading.datetime),
+                    glucoseTrend: mapTrend(reading.trend),
+                    signalStrength: Int(cgmManager.state.signalStrength.rawValue),
+                    batteryStrength: cgmManager.state.batteryPercentage,
+                    unit: 1, // mg/dL
+                    isTransmitterConnected: true
+                )
+            )
+
             return await doUploadRequest(
                 cgmManager: cgmManager,
                 method: "PUT",
                 url: url,
-                body: UploadCurrentGlucoseValuesRequest(CurrentGlucoseValuesData: [body]),
+                body: ecmsBody,
                 ecmsEnvelope: true
             )
         }
@@ -165,55 +189,65 @@ enum DMSApi {
             return .other("version is nil")
         }
 
-        let sensorId = cgmManager.state.sensorId.base64EncodedString()
+        var lastGlucoseRecordNumber: Int?
+        var lastCalibrationRecordNumber: Int?
 
         if !transmitterId.isEmpty, !readings.isEmpty {
+            let firstRecordNumber = ECMSRecordNumberStore.nextRecordNumber(transmitterId: transmitterId, logType: .glucose)
+            lastGlucoseRecordNumber = firstRecordNumber + readings.count - 1
             let items: [[ECMSCanonicalField]] = readings.enumerated().map { index, reading in
                 [
-                    ("recordNumber", .int(index + 1)),
+                    ("recordNumber", .int(firstRecordNumber + index)),
                     ("eventDate", .string(dateFormatter.string(from: reading.datetime))),
                     ("value", .int(Int(reading.glucoseInMgDl)))
                 ]
             }
 
-            let result = await doUploadRequest(
-                cgmManager: cgmManager,
-                method: "POST",
-                url: glucoseDataURL,
-                body: ecmsEventBody(arrayKey: "glucoseData", items: items, transmitterId: transmitterId),
-                ecmsEnvelope: true
-            )
-            if !result.isSuccess {
-                return result
+            for chunk in ECMSChunker.chunks(of: items) {
+                let result = await doUploadRequest(
+                    cgmManager: cgmManager,
+                    method: "POST",
+                    url: glucoseDataURL,
+                    body: ecmsEventBody(arrayKey: "glucoseData", items: chunk, transmitterId: transmitterId),
+                    ecmsEnvelope: true
+                )
+                if !result.isSuccess {
+                    return result
+                }
             }
         }
 
         if !transmitterId.isEmpty, !calibrations.isEmpty {
+            let firstRecordNumber = ECMSRecordNumberStore.nextRecordNumber(transmitterId: transmitterId, logType: .calibration)
+            lastCalibrationRecordNumber = firstRecordNumber + calibrations.count - 1
             let items: [[ECMSCanonicalField]] = calibrations.enumerated().map { index, calibration in
                 [
-                    ("recordNumber", .int(index + 1)),
+                    ("recordNumber", .int(firstRecordNumber + index)),
                     ("eventDate", .string(dateFormatter.string(from: calibration.datetime))),
                     ("value", .int(Int(calibration.glucoseInMgDl))),
                     ("eventTypeId", .int(10)),
-                    ("flags", .int(0)),            // TODO: app uses stored event custom field; iOS has no equivalent — 0 is the non-null default
+                    ("flags", .int(0)),            // app sends a stored event custom field; iOS has no equivalent, so 0 as the non-null default
                     ("meterIdentifier", .int(0))   // fixed 0 in app
                 ]
             }
 
-            let result = await doUploadRequest(
-                cgmManager: cgmManager,
-                method: "POST",
-                url: calibrationDataURL,
-                body: ecmsEventBody(arrayKey: "calibrationData", items: items, transmitterId: transmitterId),
-                ecmsEnvelope: true
-            )
-            if !result.isSuccess {
-                return result
+            for chunk in ECMSChunker.chunks(of: items) {
+                let result = await doUploadRequest(
+                    cgmManager: cgmManager,
+                    method: "POST",
+                    url: calibrationDataURL,
+                    body: ecmsEventBody(arrayKey: "calibrationData", items: chunk, transmitterId: transmitterId),
+                    ecmsEnvelope: true
+                )
+                if !result.isSuccess {
+                    return result
+                }
             }
         }
 
         if !alerts.isEmpty {
-            let items: [[ECMSCanonicalField]] = alerts.enumerated().map { index, alert in
+            // App ordering quirk: alerts are uploaded in reverse order.
+            let items: [[ECMSCanonicalField]] = alerts.reversed().map { alert in
                 [
                     ("alertName", .string(alert.code.title)),
                     ("alertNumber", .string(String(alert.code.dmsCode))),
@@ -225,15 +259,17 @@ enum DMSApi {
                 ]
             }
 
-            let result = await doUploadRequest(
-                cgmManager: cgmManager,
-                method: "POST",
-                url: alertURL,
-                body: ecmsBody(arrayKey: "alertData", items: items, transmitterId: transmitterId),
-                ecmsEnvelope: true
-            )
-            if !result.isSuccess {
-                return result
+            for chunk in ECMSChunker.chunks(of: items) {
+                let result = await doUploadRequest(
+                    cgmManager: cgmManager,
+                    method: "POST",
+                    url: alertURL,
+                    body: ecmsBody(arrayKey: "alertData", items: chunk, transmitterId: transmitterId, sensorId: cgmManager.state.sensorId),
+                    ecmsEnvelope: true
+                )
+                if !result.isSuccess {
+                    return result
+                }
             }
         }
 
@@ -241,15 +277,25 @@ enum DMSApi {
             cgmManager: cgmManager,
             method: "PUT",
             url: transmitterInfoURL,
-            body: UploadTransmitterInfoRequest(
-                TransmitterInfoData: [
-                    UploadTransmitterInfoRequest.TransmitterInfoEntry(
-                        deviceType: "SMSIMeter",
-                        deviceName: "Senseonics Transmitter",
-                        deviceID: transmitterId,
-                        FWVersion: version
-                    )
-                ]
+            body: ECMSTransmitterInfoUpsertRequest(
+                transmitterInfoData: .init(
+                    algorithmParameterFormatVersion: cgmManager.state.algorithmParameterFormatVersion ?? 0,
+                    currentCalibrationPhase: cgmManager.state.dmsCalibrationPhase
+                        ?? Self.calibrationPhaseName(cgmManager.state.calibrationPhase),
+                    isActive: true,
+                    lastFaultCritical: "",
+                    samplingInterval: 300,
+                    startCalibrationPhaseDt: cgmManager.state.calibrationPhaseStart.map { dateFormatter.string(from: $0) }
+                        ?? Self.invalidGMTDate,
+                    transmitterAddress: "",
+                    transmitterModelNo: cgmManager.state.transmitterModelNumber ?? "",
+                    transmitterName: cgmManager.state.bleNameString ?? "",
+                    transmitterOperationStartDate: cgmManager.state.transmitterOperationStart
+                        .map { dateFormatter.string(from: $0) },
+                    transmitterSNo: transmitterId,
+                    transmitterVersionExtnNo: "",
+                    transmitterVersionNo: version
+                )
             ),
             ecmsEnvelope: true
         )
@@ -257,22 +303,33 @@ enum DMSApi {
             return transmitterInfoResult
         }
 
+        let sensorSNo = Self.romeSensorId(cgmManager.state.sensorId)
+        let activatedAt = cgmManager.state.activatedAt
         let sensorInfoResult = await doUploadRequest(
             cgmManager: cgmManager,
             method: "PUT",
             url: sensorInfoURL,
-            body: UploadSensorInfoRequest(
-                SensorInfoData: [
-                    UploadSensorInfoRequest.SensorInfoEntry(
-                        SensorId: sensorId,
-                        AlgorithmVersion: cgmManager.state.is365 ? "10" : "1"
-                    )
-                ]
+            body: ECMSSensorInfoUpsertRequest(
+                sensorInfoData: .init(
+                    linkedSensorId: sensorSNo,
+                    isActive: true,
+                    sensorSNo: sensorSNo,
+                    insertionDateTime: activatedAt == .distantPast ? Self.invalidGMTDate : dateFormatter.string(from: activatedAt),
+                    unlinkedSensorId: "",
+                    timeZoneInfo: Self.generateLocaleTimezone()
+                )
             ),
             ecmsEnvelope: true
         )
         if !sensorInfoResult.isSuccess {
             return sensorInfoResult
+        }
+
+        if let lastGlucoseRecordNumber {
+            ECMSRecordNumberStore.commitRecordNumber(transmitterId: transmitterId, logType: .glucose, lastUsed: lastGlucoseRecordNumber)
+        }
+        if let lastCalibrationRecordNumber {
+            ECMSRecordNumberStore.commitRecordNumber(transmitterId: transmitterId, logType: .calibration, lastUsed: lastCalibrationRecordNumber)
         }
 
         return .success
@@ -297,9 +354,9 @@ enum DMSApi {
                 return .success
             }
 
-            let items: [[ECMSCanonicalField]] = batteryLogs.enumerated().map { index, log in
+            let items: [[ECMSCanonicalField]] = batteryLogs.map { log in
                 [
-                    ("recordNumber", .int(index + 1)),
+                    ("recordNumber", .int(Int(log.recordId))),
                     ("fwVersion", .string(version)),
                     ("txTimestamp", .string(dateFormatter.string(from: log.datetime))),
                     ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
@@ -307,12 +364,19 @@ enum DMSApi {
                 ]
             }
 
-            return await uploadECMSDiagnosticLogs(
-                cgmManager: cgmManager,
-                ecmsUrl: ecmsUrl,
-                endpoint: "PostBatteryLogs",
-                body: ecmsBody(arrayKey: "batteryLogs", items: items, transmitterId: transmitterId)
-            )
+            for chunk in ECMSChunker.chunks(of: items) {
+                let result = await uploadECMSDiagnosticLogs(
+                    cgmManager: cgmManager,
+                    ecmsUrl: ecmsUrl,
+                    endpoint: "PostBatteryLogs",
+                    body: ecmsBody(arrayKey: "batteryLogs", items: chunk, transmitterId: transmitterId, sensorId: cgmManager.state.sensorId)
+                )
+                if !result.isSuccess {
+                    return result
+                }
+            }
+
+            return .success
         }
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostBatteryLogs") else {
@@ -358,10 +422,11 @@ enum DMSApi {
                 return .success
             }
 
+            let firstRecordNumber = ECMSRecordNumberStore.nextRecordNumber(transmitterId: transmitterId, logType: .essential)
             let items: [[ECMSCanonicalField]] = essentailLogs.enumerated().map { index, log in
                 [
                     ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
-                    ("recordNumber", .int(index + 1)),
+                    ("recordNumber", .int(firstRecordNumber + index)),
                     ("glucoseValue", .int(Int(log.glucoseInMgDl))),
                     ("glucoseDateTime", .string(dateFormatter.string(from: log.datetime))),
                     ("fwVersion", .string(version)),
@@ -369,12 +434,24 @@ enum DMSApi {
                 ]
             }
 
-            return await uploadECMSDiagnosticLogs(
-                cgmManager: cgmManager,
-                ecmsUrl: ecmsUrl,
-                endpoint: "PostEssentialLogs",
-                body: ecmsBody(arrayKey: "essentialLogs", items: items, transmitterId: transmitterId)
+            for chunk in ECMSChunker.chunks(of: items) {
+                let result = await uploadECMSDiagnosticLogs(
+                    cgmManager: cgmManager,
+                    ecmsUrl: ecmsUrl,
+                    endpoint: "PostEssentialLogs",
+                    body: ecmsBody(arrayKey: "essentialLogs", items: chunk, transmitterId: transmitterId, sensorId: cgmManager.state.sensorId)
+                )
+                if !result.isSuccess {
+                    return result
+                }
+            }
+
+            ECMSRecordNumberStore.commitRecordNumber(
+                transmitterId: transmitterId,
+                logType: .essential,
+                lastUsed: firstRecordNumber + essentailLogs.count - 1
             )
+            return .success
         }
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostEssentialLogs") else {
@@ -420,9 +497,9 @@ enum DMSApi {
                 return .success
             }
 
-            let items: [[ECMSCanonicalField]] = rawGlucoseLogs.enumerated().map { index, log in
+            let items: [[ECMSCanonicalField]] = rawGlucoseLogs.map { log in
                 [
-                    ("recordNumber", .int(index + 1)),
+                    ("recordNumber", .int(Int(log.recordId))),
                     ("mmaTimestamp", .string(dateFormatter.string(from: Date.now))),
                     ("glucoseValue", .int(0)),
                     ("glucoseDateTime", .string(dateFormatter.string(from: log.datetime))),
@@ -431,12 +508,19 @@ enum DMSApi {
                 ]
             }
 
-            return await uploadECMSDiagnosticLogs(
-                cgmManager: cgmManager,
-                ecmsUrl: ecmsUrl,
-                endpoint: "PostAlgorithmLogs",
-                body: ecmsBody(arrayKey: "algorithmLogs", items: items, transmitterId: transmitterId)
-            )
+            for chunk in ECMSChunker.chunks(of: items) {
+                let result = await uploadECMSDiagnosticLogs(
+                    cgmManager: cgmManager,
+                    ecmsUrl: ecmsUrl,
+                    endpoint: "PostAlgorithmLogs",
+                    body: ecmsBody(arrayKey: "algorithmLogs", items: chunk, transmitterId: transmitterId, sensorId: cgmManager.state.sensorId)
+                )
+                if !result.isSuccess {
+                    return result
+                }
+            }
+
+            return .success
         }
 
         guard let url = URL(string: "\(cgmManager.state.apiZone.diagnosticUrl)PostAlgorithmLogs") else {
@@ -485,12 +569,12 @@ enum DMSApi {
     }
 
     // Assembles an ECMS wrapper body; the item serialization is produced once and reused for both the wire body and mD5Hash.
-    private static func ecmsBody(arrayKey: String, items: [[ECMSCanonicalField]], transmitterId: String) -> Data {
+    private static func ecmsBody(arrayKey: String, items: [[ECMSCanonicalField]], transmitterId: String, sensorId: Data) -> Data {
         let itemsJSON = ECMSCanonicalJSON.arrayString(items)
         let md5Hash = ECMSCanonicalJSON.md5Hex(itemsJSON)
 
-        // TODO: sensorSNo omitted — state.sensorId is binary Data, not a sensor serial.
         var json = "{\(ECMSCanonicalJSON.quotedString(arrayKey)):\(itemsJSON)"
+        json += ",\"sensorSNo\":\(ECMSCanonicalJSON.quotedString(romeSensorId(sensorId)))"
         json += ",\"transmitterSNo\":\(ECMSCanonicalJSON.quotedString(transmitterId))"
         json += ",\"mD5Hash\":\"\(md5Hash)\"}"
 
@@ -731,7 +815,7 @@ enum DMSApi {
                 method: "PUT",
                 url: url,
                 token: token,
-                body: NowAppUpdateStatusRequest(Status: 2, FollowerEmail: email),
+                body: NowAppUpdateStatusRequest(status: 2, followerEmail: email),
                 errorContext: "NowApp/UpdateStatus"
             )
             return
@@ -786,11 +870,6 @@ enum DMSApi {
         }
     }
 
-    /// Single-flight gate for the DMS token refresh: concurrent callers share one
-    /// login task instead of each firing a refresh (which caused 401 storms).
-    /// Lock order: `tokenRefreshLock` → `stateLock` (the cached-token re-check in
-    /// `beginTokenRefresh` reads state under the lock); never the reverse, and the
-    /// lock is never held across an await.
     private static let tokenRefreshLock = NSLock()
     private static var tokenRefreshTask: (id: UUID, task: Task<String?, Never>)?
 
@@ -815,21 +894,17 @@ enum DMSApi {
         return result
     }
 
-    /// Registers (or joins) the single-flight refresh task. The lock work stays
-    /// in this synchronous helper so it is never held across an await.
     private static func beginTokenRefresh(
         cgmManager: EversenseCGMManager
     ) -> (cachedToken: String?, registration: TokenRefreshRegistration?) {
         tokenRefreshLock.lock()
         defer { tokenRefreshLock.unlock() }
 
-        // Re-check under the lock: another caller may have refreshed meanwhile.
         if let token = validCachedToken(cgmManager: cgmManager) {
             return (token, nil)
         }
 
         if let existing = tokenRefreshTask {
-            // Join the in-flight refresh instead of starting a second one.
             return (nil, TokenRefreshRegistration(id: existing.id, task: existing.task))
         }
 
@@ -842,7 +917,6 @@ enum DMSApi {
         return (nil, TokenRefreshRegistration(id: id, task: task))
     }
 
-    /// Clears the registry entry when this refresh is still the registered one.
     private static func finishTokenRefresh(_ registration: TokenRefreshRegistration) {
         tokenRefreshLock.lock()
         if tokenRefreshTask?.id == registration.id {
@@ -883,6 +957,27 @@ enum DMSApi {
         } catch {
             logger.error("Failed to re-authenticate: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    private static let invalidGMTDate = "2000-01-01T00:00:00"
+
+    private static func romeSensorId(_ sensorId: Data) -> String {
+        guard sensorId.count == 8, sensorId.contains(where: { $0 != 0 }) else {
+            return "0000000000000000"
+        }
+        return sensorId.map { String(format: "%02X", $0) }.joined()
+    }
+
+    private static func calibrationPhaseName(_ phase: CalibrationPhase) -> String {
+        switch phase {
+        case .WARM_UP: return "Warm Up"
+        case .DAILY_CALIBRATION: return "Daily Calibration"
+        case .INITIALIZATION: return "Initialization"
+        case .SUSPICIOUS: return "Suspicious Fingerstick"
+        case .UNKNOWN: return "Unknown"
+        case .DEBUG: return "Debug/Test"
+        case .DROPOUT: return "Dropout"
         }
     }
 

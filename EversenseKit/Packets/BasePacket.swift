@@ -217,7 +217,11 @@ protocol BasePacket<T> {
     var responseId: UInt8? { get }
 
     func getRequestData() -> Data
-    func parseResponse(data: Data) -> T
+    func parseResponse(data: Data) throws -> T
+}
+
+enum PacketError: Error, Equatable {
+    case responseTooShort(count: Int)
 }
 
 extension BasePacket {
@@ -241,10 +245,6 @@ extension BasePacket {
         }
     }
 
-    /// The response payload after the header offset, with `start` clamped to the
-    /// received length: a truncated packet yields a shorter (possibly empty)
-    /// slice instead of an out-of-bounds range. `start` is consumed exclusively
-    /// by the E3 parsers, which add their own per-field length guards.
     func payload(of data: Data) -> Data {
         data.subdata(in: min(start, data.count) ..< data.count)
     }
@@ -274,8 +274,7 @@ extension BasePacket {
             return true
         }
 
-        // The checksum covers everything before the trailing two bytes; a bare
-        // two-byte packet carries no payload and must never pass verification.
+        // The checksum covers everything before the trailing two bytes; a bare two-byte packet must never verify.
         guard data.count >= 3 else {
             logger.error("Response too short for checksum - \(data.count) bytes")
             return false

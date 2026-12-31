@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readFourByteSerialFlashRegister(memoryAddress: FlashMemory.transmitterSoftwareVersionExt)
         }
 
-        func parseResponse(data: Data) -> GetVersionExtendedResponse {
+        func parseResponse(data: Data) throws -> GetVersionExtendedResponse {
             guard data.count >= start + 4 else {
                 logger.error("Extended version response too short - count: \(data.count)")
-                return GetVersionExtendedResponse(extVersion: "")
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             let extVersion = data[start ..< start + 4].compactMap { String(UnicodeScalar($0)) }.joined()

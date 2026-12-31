@@ -15,9 +15,6 @@ class CryptoUtil {
     private var salt: Data?
     private var sessionKey: SymmetricKey?
 
-    /// Serializes access to `messageCount`, `salt` and `sessionKey`. Concurrent
-    /// `encrypt` calls must never be handed the same CCM nonce under one session
-    /// key; the nonce is derived from `messageCount`.
     private let cryptoLock = NSLock()
 
     func generateSession(fleetKey: String) -> (SymmetricKey, Data)? {
@@ -85,8 +82,6 @@ class CryptoUtil {
     }
 
     func encrypt(data: Data) -> Data {
-        // Reserve the nonce index under the lock, then encrypt outside of it so a
-        // slow AES-CCM run cannot block other callers from advancing the counter.
         cryptoLock.lock()
         guard let sessionKey = sessionKey else {
             cryptoLock.unlock()
@@ -193,7 +188,7 @@ class CryptoUtil {
     public func decryptPublicKey(fleetKey: String) -> P256.KeyAgreement.PublicKey? {
         guard let b64Encoded = fleetKey.data(using: .utf8), let encryptedBytes = Data(base64Encoded: b64Encoded) else {
             // Never log key material, not even a failed decode.
-            logger.error("Failed to base64 decode fleet key")
+            logger.error("Failed to base64 decode fleet key - length: \(fleetKey.count)")
             return nil
         }
 
@@ -226,7 +221,7 @@ class CryptoUtil {
     private func decryptFleetKey(fleetKey: String) -> P256.KeyAgreement.PrivateKey? {
         guard let b64Encoded = fleetKey.data(using: .utf8), let encryptedBytes = Data(base64Encoded: b64Encoded) else {
             // Never log key material, not even a failed decode.
-            logger.error("Failed to base64 decode fleet key")
+            logger.error("Failed to base64 decode fleet key - length: \(fleetKey.count)")
             return nil
         }
 
