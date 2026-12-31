@@ -129,9 +129,6 @@ class PeripheralManager: NSObject {
             writeResponse = nil
             writeLock.unlock()
 
-            // Absolute deadline: chunk pacing cannot consume the timeout budget, and whole-second truncation would shorten it.
-            let deadline = DispatchTime.now().advanced(by: .milliseconds(Int((timeout * 1000).rounded())))
-
             if cgmManager.state.security == .none {
                 logger.debug("[RAW] Writing data -> \(data.hexString())", type: .send)
                 peripheral.writeValue(data, for: characteristic, type: .withoutResponse)
@@ -144,12 +141,13 @@ class PeripheralManager: NSObject {
                     logger.debug("[ENCODED] Writing data -> \(message.hexString())", type: .send)
 
                     peripheral.writeValue(message, for: characteristic, type: .withoutResponse)
-                    // Pacing for the without-response writes; the deadline above already accounts for it.
+                    // Pacing for the without-response writes
                     Thread.sleep(forTimeInterval: .milliseconds(100))
                 }
             }
 
-            _ = writeQ.wait(timeout: deadline)
+            // Starts after the last chunk, so pacing does not shorten the time the transmitter has to respond.
+            _ = writeQ.wait(timeout: .now().advanced(by: .milliseconds(Int((timeout * 1000).rounded()))))
 
             writeLock.lock()
             writeQueue = nil
