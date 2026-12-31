@@ -28,9 +28,8 @@ enum AuthenticationApi {
 
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-                // The body can carry tokens: log the status and the OAuth failure
-                // reason only.
-                let reason = "HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1)\(Self.failureReason(from: data))"
+                let reason =
+                    "HTTP \((response as? HTTPURLResponse)?.statusCode ?? -1) \(String(data: data, encoding: .utf8) ?? "No data")"
                 throw EversenseError.authenticationFailed(reason: reason)
             }
 
@@ -40,23 +39,5 @@ enum AuthenticationApi {
             logger.error("Failed to do request: \(error.localizedDescription)")
             throw error
         }
-    }
-
-    /// Extracts the OAuth failure reason (`error` + `error_description`) from an
-    /// error response, so field diagnosis keeps its meaning without logging the
-    /// raw body.
-    private static func failureReason(from data: Data) -> String {
-        guard
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let error = json["error"] as? String
-        else {
-            return ""
-        }
-
-        if let description = json["error_description"] as? String {
-            return " (\(error): \(description))"
-        }
-
-        return " (\(error))"
     }
 }

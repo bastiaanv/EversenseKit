@@ -23,6 +23,7 @@ class DMSSettingsViewModel: ObservableObject {
 
     @Published var isDirty: Bool = false
     @Published var error: String = ""
+    @Published var saveError: String = ""
     @Published var isLoading: Bool = false
     @Published var removeConfirmationSheet: Bool = false
     @Published var inviteNowSheet: Bool = false {
@@ -58,7 +59,6 @@ class DMSSettingsViewModel: ObservableObject {
                 }
             } catch {
                 await MainActor.run {
-                    // A failed fetch must not look like "no followers".
                     self.error = error.localizedDescription
                 }
             }
@@ -121,11 +121,10 @@ class DMSSettingsViewModel: ObservableObject {
                 stored.accessTokenExpiration = nil
             }
         } catch {
-            // Surface the failure: the settings below would otherwise persist
-            // while the credentials never made it into the keychain.
-            self.error = "Failed to save credentials: \(error.localizedDescription)"
+            saveError = "Failed to save credentials: \(error.localizedDescription)"
             return
         }
+        saveError = ""
 
         cgmManager.updateState {
             $0.shouldUploadToEversenseDMS = enabled

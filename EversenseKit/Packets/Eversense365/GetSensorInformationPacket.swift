@@ -11,6 +11,9 @@ extension Eversense365 {
         let sensorIdLength: Int
         let sensorId: Data
         let communicationProtocolVersion: Double
+        let modelNumber: String
+        let algorithmParameterFormatVersion: Int
+        let operationStartDate: Date?
 
         init(
             serialNumber: String,
@@ -23,7 +26,10 @@ extension Eversense365 {
             extVersion: String,
             sensorIdLength: Int,
             sensorId: Data,
-            communicationProtocolVersion: Double
+            communicationProtocolVersion: Double,
+            modelNumber: String,
+            algorithmParameterFormatVersion: Int,
+            operationStartDate: Date?
         ) {
             self.serialNumber = serialNumber
             self.transmitterName = transmitterName
@@ -36,6 +42,9 @@ extension Eversense365 {
             self.sensorIdLength = sensorIdLength
             self.sensorId = sensorId
             self.communicationProtocolVersion = communicationProtocolVersion
+            self.modelNumber = modelNumber
+            self.algorithmParameterFormatVersion = algorithmParameterFormatVersion
+            self.operationStartDate = operationStartDate
         }
     }
 
@@ -90,15 +99,17 @@ extension Eversense365 {
             let sensorIdLen = Int(data[Offset.SENSOR_ID_LEN_START])
             let doubleSensorIdLen = sensorIdLen * 2
 
-            // Every offset below shifts with the device-reported sensor ID length.
-            // Require the full shifted layout (and a parseable sensor ID slice)
-            // before reading any of it; offset semantics are unchanged.
+            // Every offset shifts with the device-reported sensor ID length; require the full shifted layout before reading.
             guard sensorIdLen >= 2, data.count >= Offset.OTHER_FIRMWARE_VERSION_END + doubleSensorIdLen else {
                 logger.error(
                     "Sensor information response too short for sensor ID length \(sensorIdLen) - count: \(data.count)"
                 )
                 return Self.failedResponse
             }
+
+            let operationStart = data.subdata(
+                in: Offset.OPERATION_START_DATE_START + doubleSensorIdLen ..< Offset.OPERATION_START_DATE_END + doubleSensorIdLen
+            )
 
             return GetSensorInformationResponse(
                 serialNumber: data
@@ -132,12 +143,17 @@ extension Eversense365 {
                 sensorId: Data(data.subdata(in: Offset.SENSOR_ID_START ..< Offset.SENSOR_ID_END + sensorIdLen - 2).reversed()),
                 communicationProtocolVersion: Double(
                     data.subdata(in: Offset.COMM_VERSION_START ..< Offset.COMM_VERSION_END).toUtf8String()
-                ) ?? 0
+                ) ?? 0,
+                modelNumber: String(
+                    data.subdata(in: Offset.TRANSMITTER_MODEL_START ..< Offset.TRANSMITTER_MODEL_END).toUInt64() ?? 0
+                ),
+                algorithmParameterFormatVersion: Int(data[Offset.GLUCOSE_ALGORITHM_MAJOR_START]) * 10 +
+                    Int(data[Offset.GLUCOSE_ALGORITHM_MINOR_START]),
+                operationStartDate: (operationStart.toInt64() ?? 0) / 1024 == 0 ? nil : Date.fromUnix2000(data: operationStart)
             )
         }
 
-        /// Empty result for a truncated/corrupted response; the caller treats the
-        /// defaults (protocol version 0, sensor ID length 0) as "unknown".
+        /// Empty result for a truncated response; the caller treats the defaults as "unknown".
         private static let failedResponse = GetSensorInformationResponse(
             serialNumber: "",
             transmitterName: "",
@@ -149,7 +165,10 @@ extension Eversense365 {
             extVersion: "",
             sensorIdLength: 0,
             sensorId: Data(),
-            communicationProtocolVersion: 0
+            communicationProtocolVersion: 0,
+            modelNumber: "",
+            algorithmParameterFormatVersion: 0,
+            operationStartDate: nil
         )
 
         enum Offset {

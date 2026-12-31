@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readTwoByteSerialFlashRegister(memoryAddress: FlashMemory.lowGlucoseAlarmThreshold)
         }
 
-        func parseResponse(data: Data) -> GetLowGlucoseAlarmResponse {
+        func parseResponse(data: Data) throws -> GetLowGlucoseAlarmResponse {
             guard data.count >= start + 2 else {
                 logger.error("Low glucose alarm response too short - count: \(data.count)")
-                return GetLowGlucoseAlarmResponse(valueInMgDl: 0)
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetLowGlucoseAlarmResponse(

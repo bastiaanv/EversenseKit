@@ -106,6 +106,11 @@ struct DMSSettingsView: View {
                         .buttonStyle(.bordered)
                         .disabled(!viewModel.isDirty)
 
+                        if !viewModel.saveError.isEmpty {
+                            Text(viewModel.saveError)
+                                .foregroundStyle(.red)
+                        }
+
                         if viewModel.enabled {
                             Button { viewModel.testCredentials() } label: {
                                 Text("Test connection", comment: "label save")

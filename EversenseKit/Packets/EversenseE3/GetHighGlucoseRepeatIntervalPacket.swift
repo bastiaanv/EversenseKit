@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.highGlucoseAlarmRepeatIntervalDay)
         }
 
-        func parseResponse(data: Data) -> GetHighGlucoseRepeatIntervalResponse {
+        func parseResponse(data: Data) throws -> GetHighGlucoseRepeatIntervalResponse {
             guard data.count >= start + 1 else {
                 logger.error("High glucose repeat interval response too short - count: \(data.count)")
-                return GetHighGlucoseRepeatIntervalResponse(interval: .minutes(0))
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetHighGlucoseRepeatIntervalResponse(

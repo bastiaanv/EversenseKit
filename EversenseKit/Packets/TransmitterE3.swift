@@ -23,19 +23,17 @@ extension EversenseE3 {
                 lastGlucoseTimestamp: lastGlucoseTimestamp
             )
 
-            let message =
-                "GetLogValuePacket -  from: \(range.from), to: \(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp)"
-            logger.debug(message)
-
             var glucoseHistory: [GetGlucoseLogResponse] = []
-            for index in range.from ... range.to {
+            for index in range.map({ Array($0.from ... $0.to) }) ?? [] {
                 let pageResponse: GetGlucoseLogResponse = try peripheralManager.write(GetGlucoseLogPacket(index: index))
                 if pageResponse.glucoseInMgDl >= maxGlucose {
-                    // Health values stay out of logs; the timestamp pins the bad sample.
-                    logger.warning("Received invalid Glucose data - timestamp sample: \(pageResponse.datetime)")
+                    let message =
+                        "Received invalid Glucose data - value: \(pageResponse.glucoseInMgDl) mg/dl, timestamp sample: \(pageResponse.datetime)"
+                    logger.warning(message)
                     continue
                 }
 
+                logger.debug("Datetime: \(pageResponse.datetime), Glucose: \(pageResponse.glucoseInMgDl) mg/dl")
                 glucoseHistory.append(pageResponse)
             }
 
@@ -57,7 +55,9 @@ extension EversenseE3 {
                 raw: ""
             ))
 
-            logger.info("[E3] Glucose data read  - timestamp: \(Date.now), count: \(samples.count)")
+            logger.info(
+                "[E3] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.map { "\($0.from)-\($0.to)" } ?? "none"), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(glucoseHistory.count), new: \(samples.map(\.logDescription))"
+            )
             return samples
         } catch {
             logger.error("[E3] Something went wrong during readGlucoseData: \(error)")
@@ -71,7 +71,9 @@ extension EversenseE3 {
             let glucoseData: GetCurrentGlucoseResponse = try peripheralManager.write(GetCurrentGlucosePacket())
 
             guard glucoseData.glucoseInMgDl < maxGlucose else {
-                logger.error("Received invalid Glucose data - timestamp sample: \(glucoseData.datetime)")
+                let message =
+                    "Received invalid Glucose data - value: \(glucoseData.glucoseInMgDl) mg/dl, timestamp sample: \(glucoseData.datetime)"
+                logger.error(message)
                 return nil
             }
 
@@ -146,8 +148,6 @@ extension EversenseE3 {
 
                 calibrationMode = isOneCalPhase.value ? .DailySingle : .DailyDual
             } catch {
-                // Keep the .Default fallback, but make the failure visible
-                // instead of silently collapsing it.
                 logger.warning("[E3] Failed to read calibration phase, falling back to .Default - error: \(error.localizedDescription)")
                 calibrationMode = .Default
             }
@@ -303,8 +303,6 @@ extension EversenseE3 {
         }
     }
 
-    /// Writes the transmitter settings. Throws when a write or its response
-    /// fails, so callers can tell a failed write from a successful one.
     static func writeTransmitterSettings(
         peripheralManager: PeripheralManager,
         data: TransmitterSettings
@@ -353,20 +351,15 @@ extension EversenseE3 {
         logger.info("[E3] Transmitter settings have been written - timestamp: \(Date.now)")
     }
 
-    /// Parses and logs a transmitter error response, returning the typed error
-    /// so `PeripheralManager` can fail the pending write with it.
     static func handleError(data: Data) -> TransmitterError {
         let error = TransmitterError.parseErrorResponse(data: data)
-        // Redaction strategy: the payload is never logged, only the parsed
-        // error, code or length.
         logger.warning("[E3] Received error from transmitter - \(error.localizedDescription)")
         return error
     }
 
     static func calibrateSensors(cgmManager: EversenseCGMManager, glucoseInMgDl: UInt16, timestamp: Date) throws {
         do {
-            // The calibration glucose value is health data: log the timestamp only.
-            logger.info("Sending SetBloodGlucosePointPacket - timestamp: \(timestamp)")
+            logger.info("Sending SetBloodGlucosePointPacket - glucose: \(glucoseInMgDl)mg/dl, timestamp: \(timestamp)")
 
             let _: SetBloodGlucosePointResponse = try cgmManager.bluetoothManager
                 .write(SetBloodGlucosePointPacket(glucoseInMgDl: glucoseInMgDl, timestamp: timestamp), timeout: .seconds(15))

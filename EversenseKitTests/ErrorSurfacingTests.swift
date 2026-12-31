@@ -3,15 +3,8 @@ import Foundation
 import LoopKit
 import Testing
 
-/// Covers the error-surfacing contract from issue #86: transmitter NACKs and
-/// invalid responses produce typed errors, follower decoding is lenient per
-/// record, and credential keychain writes never destroy the previous item.
 struct ErrorSurfacingTests {
-    // MARK: - TransmitterError
-
     @Test func parseErrorResponseParsesKnownCode() {
-        // The id byte plus a little-endian UInt16 code; E3 (128) and 365 (255)
-        // error responses share this shape.
         let data = Data([128, 0x00, 0x04, 0x00]) // code 4 = invalidCRC
         #expect(TransmitterError.parseErrorResponse(data: data) == .commandError(.invalidCRC, payloadLength: 4))
     }
@@ -33,67 +26,58 @@ struct ErrorSurfacingTests {
         let data365 = Data([255, 0x00, 0x04, 0x00])
         #expect(Eversense365.handleError(data: data365) == .commandError(.invalidCRC, payloadLength: 4))
 
-        // A truncated payload still yields a typed error, never a silent success.
         #expect(EversenseE3.handleError(data: Data([128])) == .malformedErrorPayload(length: 1))
     }
 
-    // MARK: - Lenient follower decoding
+    @Test func lateReplyToAnotherWriteDoesNotMatchPendingWrite() throws {
+        let previous = Eversense365.SetHighGlucoseAlarmEnabledPacket(enabled: true)
+        let pending = Eversense365.SetHighGlucoseAlarmPacket(value: 200)
+        #expect(previous.responseType == pending.responseType)
 
-    private struct Record: Codable, Equatable {
-        let id: Int
-        let name: String
+        let lateReply = Data([previous.responseType, try #require(previous.responseId), 0])
+        #expect(previous.matchesResponse(lateReply))
+        #expect(!pending.matchesResponse(lateReply))
+        #expect(!pending.matchesResponse(Data([pending.responseType])))
+        #expect(!pending.matchesResponse(Data()))
     }
 
-    @Test func decodeArrayKeepsValidRecordsAndSkipsMalformed() throws {
-        let json = """
-            [{"id": 1, "name": "a"}, {"id": "not-an-int", "name": "b"}, {"name": "c"}, {"id": 3, "name": "d"}]
-            """
-        let (items, skipped) = try LenientDecoding.decodeArray(Record.self, from: Data(json.utf8))
-        #expect(items == [Record(id: 1, name: "a"), Record(id: 3, name: "d")])
-        #expect(skipped == 2)
+    @Test func responseWithFailedChecksumStillMatchesPendingWrite() {
+        let pending = EversenseE3.SetVibrateModePacket(enabled: true)
+        let corrupted = Data([pending.responseType, 0, 0, 0, 0xFF, 0xFF])
+        #expect(!pending.checkPacket(data: corrupted, doChecksum: true))
+        #expect(pending.matchesResponse(corrupted))
     }
 
-    @Test func legacyFollowerListSurvivesMalformedRecord() throws {
-        let json = """
-            [
-              {"FollowerEmail": "a@example.com", "ReferenceName": "A", "Status": 1},
-              {"FollowerEmail": "b@example.com"},
-              {"FollowerEmail": "c@example.com", "ReferenceName": "C", "Status": 1}
-            ]
-            """
-        let (items, skipped) = try LenientDecoding.decodeArray(NowFollower.self, from: Data(json.utf8))
-        #expect(items.map(\.FollowerEmail) == ["a@example.com", "c@example.com"])
-        #expect(skipped == 1)
+    @Test func rejectionReasonOnlyForExplicitFailure() {
+        func reason(_ json: String) -> String? { DMSApi.rejectionReason(in: Data(json.utf8)) }
+
+        #expect(reason(#"{"success": false}"#) == "ECMS success=false")
+        #expect(reason(#"{"success": false, "errors": [{"fieldName": "email", "description": "invalid"}]}"#) == "email: invalid")
+        #expect(reason(#"{"success": true}"#) == nil)
+        #expect(reason("") == nil)
     }
 
-    @Test func decodeArrayThrowsOnNonArray() {
-        #expect(throws: DecodingError.self) {
-            _ = try LenientDecoding.decodeArray(Record.self, from: Data(#"{"id": 1, "name": "a"}"#.utf8))
-        }
-    }
-
-    @Test func decodeECMSArrayValidatesEnvelopeAndSkipsMalformed() throws {
-        let json = #"{"success": true, "data": [{"id": 1, "name": "a"}, {"id": "x", "name": "b"}]}"#
-        let (items, skipped) = try LenientDecoding.decodeECMSArray(Record.self, from: Data(json.utf8))
-        #expect(items == [Record(id: 1, name: "a")])
-        #expect(skipped == 1)
-    }
-
-    @Test func decodeECMSArrayThrowsOnRejectedEnvelope() {
+    @Test func decodeNowUsersThrowsOnRejectedEnvelope() {
         let json = #"{"success": false, "errors": [{"fieldName": "data", "description": "bad"}]}"#
 
-        #expect(throws: EversenseError.ecmsRejected(reasons: ["data: bad"])) {
-            _ = try LenientDecoding.decodeECMSArray(Record.self, from: Data(json.utf8))
+        do {
+            _ = try DMSApi.decodeNowUsers(from: Data(json.utf8))
+            Issue.record("Expected the rejected envelope to throw")
+        } catch {
+            #expect(error.localizedDescription == "Eversense rejected the request: data: bad")
         }
     }
 
-    @Test func decodeECMSArrayWithoutDataIsEmpty() throws {
-        let (items, skipped) = try LenientDecoding.decodeECMSArray(Record.self, from: Data(#"{"success": true}"#.utf8))
-        #expect(items.isEmpty)
-        #expect(skipped == 0)
+    @Test(arguments: [#"{"success": true}"#, #"{"success": true, "data": null}"#, #"{"success": true, "data": []}"#])
+    func decodeNowUsersWithoutFollowersIsEmpty(json: String) throws {
+        #expect(try DMSApi.decodeNowUsers(from: Data(json.utf8)).isEmpty)
     }
 
-    // MARK: - Auth token expiration
+    @Test func decodeNowUsersThrowsOnMalformedList() {
+        #expect(throws: DecodingError.self) {
+            _ = try DMSApi.decodeNowUsers(from: Data(#"{"success": true, "data": [{"status": 1}]}"#.utf8))
+        }
+    }
 
     @Test func tokenExpirationRejectsNonPositiveExpiresIn() throws {
         func response(expiresIn: Int) throws -> AuthResponse {
@@ -109,10 +93,7 @@ struct ErrorSurfacingTests {
     }
 }
 
-/// Keychain credential write safety. The real simulator keychain is not
-/// available to the test runner in this environment (every SecItem call
-/// returns -34018, verified with a raw probe), so the ordering contract is
-/// verified through the injectable read/write/restore seams instead.
+// SecItem calls return -34018 (errSecMissingEntitlement) in the simulator test runner, so the keychain operations are injected
 struct KeychainCredentialsTests {
     private let keychain = KeychainManager()
 
@@ -146,13 +127,11 @@ struct KeychainCredentialsTests {
             )
             Issue.record("Expected the failed write to throw")
         } catch is WriteFailure {
-            // Expected: the caller observes the failure instead of a silent success.
         } catch {
             Issue.record("Unexpected error: \(error)")
         }
 
         #expect(written == [Data("new".utf8)])
-        // The previous item is restored instead of being destroyed.
         #expect(restored == [Data("old".utf8)])
     }
 
@@ -170,7 +149,6 @@ struct KeychainCredentialsTests {
             )
             Issue.record("Expected the failed write to throw")
         } catch is WriteFailure {
-            // Expected.
         } catch {
             Issue.record("Unexpected error: \(error)")
         }

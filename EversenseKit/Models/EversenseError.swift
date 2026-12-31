@@ -7,7 +7,6 @@ enum EversenseError: LocalizedError, Equatable {
     case authenticationFailed(reason: String)
     case invalidTokenExpiration
     case fleetSecretRequestFailed(statusCode: Int?)
-    case ecmsRejected(reasons: [String])
 
     var errorDescription: String? {
         switch self {
@@ -27,8 +26,6 @@ enum EversenseError: LocalizedError, Equatable {
             return "Auth response contained an invalid expires_in"
         case let .fleetSecretRequestFailed(statusCode):
             return "Failed to fetch the fleet secret: HTTP \(statusCode ?? -1)"
-        case let .ecmsRejected(reasons):
-            return reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; ")
         }
     }
 }

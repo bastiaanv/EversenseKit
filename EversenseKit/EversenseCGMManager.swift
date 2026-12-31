@@ -31,11 +31,7 @@ public class EversenseCGMManager: CGMManager {
     internal let keychain: any EversenseCredentialStoring
 
     private var _state: EversenseCGMState
-    /// Project-wide lock order (everything nests into `stateLock`, never
-    /// reversed): `dmsQueue` → `stateLock`, `BluetoothManager.stateLock` →
-    /// `stateLock`, `DMSApi.tokenRefreshLock` → `stateLock`. `stateLock` itself
-    /// is never held while calling observers, delegates, BLE or the DMS queue:
-    /// snapshots are taken under the lock and used after it is released.
+    // Innermost lock: taken after dmsQueue, BluetoothManager.stateLock and DMSApi.tokenRefreshLock, never held while calling out
     private let stateLock = NSRecursiveLock()
 
     public var state: EversenseCGMState {
@@ -56,9 +52,6 @@ public class EversenseCGMManager: CGMManager {
         body(&_state)
         stateLock.unlock()
 
-        // Observers and delegates are notified outside the lock: they may call
-        // back into this manager or wait on other queues, and holding `stateLock`
-        // across their callbacks would deadlock.
         notifyStateDidChange()
     }
 
@@ -119,19 +112,8 @@ public class EversenseCGMManager: CGMManager {
         }
     }
 
-    public var delegateQueue: DispatchQueue! {
-        get {
-            delegate.queue
-        }
-        set {
-            delegate.queue = newValue
-        }
-    }
-
     let delegate = WeakSynchronizedDelegate<CGMManagerDelegate>()
     private let stateObservers = WeakSynchronizedSet<StateObserver>()
-    /// DMS work queue. Lock order: `dmsQueue` → `stateLock` (blocks on this
-    /// queue may take the state lock; never the reverse).
     let dmsQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.dmsQueue")
     /// Serializes all CGM BLE operations so two heartbeats can never run at the same time.
     private let operationQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.operationQueue")
@@ -157,14 +139,13 @@ public class EversenseCGMManager: CGMManager {
         EversenseLogger.cgmManager = self
     }
 
-    /// The credentials of record: the keychain item wins per field, and any plaintext values still held in state fill the gaps while a failed keychain migration has not been retried successfully.
+    // The keychain wins per field; plaintext left by a failed migration fills the gaps
     var storedCredentials: Credentials? {
         Self.storedCredentials(state: state, keychain: keychain)
     }
 
-    /// Moves credentials still held as plaintext state (written by versions from before the keychain store of record, or retained by an earlier failed migration) into the keychain and returns the state to persist: credentials cleared on a successful write, retained for retry on failure — clearing them after a failed keychain write would destroy the credentials. The keychain item wins per field; plaintext only fills gaps, so a newer stored value is never overwritten. Errors are logged as domain/code only, never the credential payload.
-    ///
-    /// Static so tests can verify it without a live manager: the test runner cannot construct one (`BluetoothManager` creates a `CBCentralManager`, which asserts outside an app process).
+    // Plaintext is kept in state when the keychain write fails, so the migration is retried on the next launch.
+    // Static because the test runner cannot construct a manager: `CBCentralManager` asserts outside an app process.
     static func migratePlaintextCredentials(
         from state: EversenseCGMState,
         keychain: any EversenseCredentialStoring
@@ -187,7 +168,6 @@ public class EversenseCGMManager: CGMManager {
         }
     }
 
-    /// Static form of `storedCredentials`, for the same reason as `migratePlaintextCredentials(from:keychain:)`.
     static func storedCredentials(
         state: EversenseCGMState,
         keychain: any EversenseCredentialStoring
@@ -343,7 +323,7 @@ extension EversenseCGMManager {
                 )
             }
 
-            delegate.cgmManager(self, hasNew: .newData(newData))
+            await delegate.cgmManager(self, hasNew: .newData(newData))
 
             let sensorID = self.state.sensorId.hexString()
             if !self.state.sensorId.isEmpty, self.state.sensorStartReportedFor != sensorID {
@@ -354,7 +334,7 @@ extension EversenseCGMManager {
                     expectedLifetime: self.state.is365 ? .days(365) : .days(180),
                     warmupPeriod: .hours(24)
                 )
-                delegate.cgmManager(self, hasNew: [insertionEvent])
+                await delegate.cgmManager(self, hasNew: [insertionEvent])
 
                 self.updateState { $0.sensorStartReportedFor = sensorID }
             }
@@ -379,11 +359,8 @@ extension EversenseCGMManager {
                     return
                 }
 
-                // issueAlert is async in LoopKit's current API; issue in order.
-                Task {
-                    for alarm in newAlarms {
-                        await delegate.issueAlert(alarm.code.alarm)
-                    }
+                for alarm in newAlarms {
+                    await delegate.issueAlert(alarm.code.alarm)
                 }
             }
         }
@@ -397,7 +374,7 @@ extension EversenseCGMManager {
         )
         if !events.isEmpty {
             delegate.notify { delegate in
-                delegate?.cgmManager(self, hasNew: events)
+                await delegate?.cgmManager(self, hasNew: events)
             }
         }
 
@@ -506,7 +483,7 @@ extension EversenseCGMManager {
                 return
             }
 
-            cgmManagerDelegate.cgmManagerDidUpdateState(self)
+            await cgmManagerDelegate.cgmManagerDidUpdateState(self)
             cgmManagerDelegate.cgmManager(self, didUpdate: self.cgmManagerStatus)
         }
     }
@@ -555,7 +532,6 @@ extension KeychainManager: EversenseCredentialStoring {}
 
 extension KeychainManager {
     private static let ServiceKey = "com.bastiaanv.Eversensekit"
-    private static let logger = EversenseLogger(category: "KeychainManager")
 
     func getEversenseCredentials() -> Credentials? {
         do {
@@ -565,15 +541,11 @@ extension KeychainManager {
             }
             return try JSONDecoder().decode(Credentials.self, from: data)
         } catch {
-            // Route through the logger (os_log `.private`) instead of `print`, and
-            // log only the error domain/code — never the credential payload.
-            let nsError = error as NSError
-            Self.logger.error("Failed to fetch credentials - domain: \(nsError.domain), code: \(nsError.code)")
+            print("Failed to fetch credentials: \(error)")
             return nil
         }
     }
 
-    /// Reads the raw stored item. `nil` means "no item stored"; any other read error throws so callers cannot mistake a broken keychain for an empty store and overwrite the stored item.
     func readStoredCredentialData() throws -> Data? {
         do {
             return try getGenericPasswordForServiceAsData(Self.ServiceKey)
@@ -585,27 +557,18 @@ extension KeychainManager {
         }
     }
 
-    /// Stores (or, for `nil`, removes) the credentials. Throws on failure
-    /// so callers can observe success; ordering is write-safe: the new item is
-    /// encoded before the keychain is touched, and a failed replace restores
-    /// the previous item instead of leaving the keychain empty.
     func setEversenseCredentials(credentials: Credentials?) throws {
-        try setEversenseCredentials(credentials: credentials, service: Self.ServiceKey)
-    }
-
-    /// `service` exists for tests, which use a unique service per case.
-    func setEversenseCredentials(credentials: Credentials?, service: String) throws {
         guard let credentials else {
-            // LoopKit's delete tolerates "item not found".
-            try deleteGenericPassword(forService: service)
+            // LoopKit's delete tolerates "item not found"
+            try deleteGenericPassword(forService: Self.ServiceKey)
             return
         }
 
         let sessionData = try JSONEncoder().encode(credentials)
-        try writeReplacingPrevious(service: service, data: sessionData)
+        try writeReplacingPrevious(service: Self.ServiceKey, data: sessionData)
     }
 
-    /// Reads the stored credentials, applies `body` to the copy and writes the result back: fields `body` does not touch keep their stored values. An absent or unreadable item starts from empty credentials so a migration can always replace a corrupted item; a read error other than "not found" throws instead, so a broken keychain can never clobber the stored item with a partial one.
+    // An unreadable item is replaced, but a read error other than "not found" throws so a broken keychain cannot clobber the stored item
     func updateEversenseCredentials(_ body: (inout Credentials) -> Void) throws {
         try updateEversenseCredentials(
             body,
@@ -614,7 +577,6 @@ extension KeychainManager {
         )
     }
 
-    /// Binds `updateEversenseCredentials` to the keychain's real operations; tests inject in-memory read/write closures instead.
     func updateEversenseCredentials(
         _ body: (inout Credentials) -> Void,
         read: () throws -> Data?,
@@ -625,7 +587,6 @@ extension KeychainManager {
         try write(JSONEncoder().encode(updated))
     }
 
-    /// Binds `writeReplacingPrevious` to this keychain's real operations.
     func writeReplacingPrevious(service: String, data: Data) throws {
         try writeReplacingPrevious(
             data: data,
@@ -635,10 +596,7 @@ extension KeychainManager {
         )
     }
 
-    /// Writes `data` while keeping the previous item restorable: LoopKit's
-    /// `replaceGenericPassword` deletes before adding, so the old bytes are
-    /// read first and restored if `write` fails. The keychain operations are
-    /// parameters so tests can verify the ordering without a working keychain.
+    // LoopKit's `replaceGenericPassword` deletes before adding, so a failed add would lose the previous item
     func writeReplacingPrevious(
         data: Data,
         read: () -> Data?,

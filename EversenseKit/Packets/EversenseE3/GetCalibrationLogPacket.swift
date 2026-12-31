@@ -41,7 +41,6 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> GetCalibrationLogResponse {
-            // Index (2 bytes), date, time, glucose and flag must all be present.
             guard data.count >= start + 10 else {
                 logger.error("Calibration log response too short - count: \(data.count)")
                 return GetCalibrationLogResponse(

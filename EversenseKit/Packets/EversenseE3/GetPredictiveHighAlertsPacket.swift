@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.predictiveHighAlert)
         }
 
-        func parseResponse(data: Data) -> GetPredictiveHighAlertsResponse {
+        func parseResponse(data: Data) throws -> GetPredictiveHighAlertsResponse {
             guard data.count >= start + 1 else {
                 logger.error("Predictive high alerts response too short - count: \(data.count)")
-                return GetPredictiveHighAlertsResponse(value: false)
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetPredictiveHighAlertsResponse(

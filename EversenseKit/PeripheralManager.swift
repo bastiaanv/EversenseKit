@@ -1,35 +1,17 @@
 import CoreBluetooth
 
-/// Owns one connected CBPeripheral: service discovery, the 365 handshake and
-/// request/response writes.
-///
-/// Queue discipline:
-/// - CoreBluetooth delegate callbacks arrive on the central's queue
-///   (`BluetoothManager.managerQueue`); `write` callers run on their own thread
-///   and are serialized by `writeSerialQueue`.
-/// - `packet`, `writeQueue`, `writeResponse`, `requestCharacteristic`,
-///   `isCleaningUp`, `needsHandshake`, `securityHandshakeCompleted` and
-///   `isHandshaking` are only touched while holding `writeLock` (a recursive
-///   lock). `connectCompletion` is guarded separately by `completionLock`.
-/// - `writeLock` is never held while waiting on a response or calling into
-///   `EversenseCGMManager`; snapshots are taken under the lock and used after.
 class PeripheralManager: NSObject {
     private let logger = EversenseLogger(category: "PeripheralManager")
     let peripheral: CBPeripheral
     private let cgmManager: EversenseCGMManager
     private let cryptoUtil = CryptoUtil()
 
-    /// Guards `connectCompletion` and `connectCompleted`: the CoreBluetooth
-    /// delegate queue and the handshake Task can both end a connect, and only
-    /// the first outcome may fire the completion (exactly-once).
-    private let completionLock = NSLock()
-    private var connectCompletion: ((ConnectFailure?) -> Void)?
-    private var connectCompleted = false
+    private let link = LinkState()
+    private let connectCompletion: (PeripheralManager, ConnectFailure?) -> Void
+    private let createdAt = Date()
 
     private var _securityHandshakeCompleted = false
 
-    /// Set once the 365 auth flow has derived a session key; guarded by `writeLock`
-    /// because the handshake Task writes it and the delegate queue reads it.
     private var securityHandshakeCompleted: Bool {
         get {
             writeLock.lock()
@@ -45,45 +27,44 @@ class PeripheralManager: NSObject {
     private var service: CBService?
     private var requestCharacteristic: CBCharacteristic?
 
-    /// Services and characteristics have been discovered; writes are possible.
-    var isConfigured: Bool {
+    var linkPhase: LinkState.Phase { link.phase }
+
+    // CoreBluetooth has no discovery timeout
+    var isDiscoveryStalled: Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
-        return requestCharacteristic != nil
+        return requestCharacteristic == nil && Date().timeIntervalSince(createdAt) > .seconds(30)
     }
 
     /// The 365 handshake failed on this link, so nothing can be decrypted until it is retried.
-    var needsHandshake: Bool {
+    private var needsHandshake: Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
         return _needsHandshake
     }
     private var _needsHandshake = false
 
-    /// A 365 handshake is running; a second one must not start over the same link.
     private var isHandshaking = false
     private var responseCharacteristic: CBCharacteristic?
 
     private var framingState = PacketFraming.State()
     private var packet: (any BasePacket)?
     private var writeQueue: EversenseKitDispatchGroup?
-    private var writeResponse: AnyObject?
-    /// Failure of the pending write (transmitter NACK or invalid response),
-    /// thrown by `write` instead of surfacing as a timeout.
-    private var writeError: (any Error)?
+    private var writeResponse: Result<AnyObject, any Error>?
     private var isCleaningUp = false
     private let writeSerialQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.peripheralWriteQueue")
 
-    /// Protects `packet`, `writeQueue`, `writeResponse`, `writeError`,
-    /// `isCleaningUp`, `requestCharacteristic`, `responseCharacteristic`,
-    /// `isHandshaking`, `_needsHandshake` and `_securityHandshakeCompleted`,
-    /// which are touched both by the thread performing the write and by the
-    /// CoreBluetooth delegate.
+    /// Protects `packet`, `writeQueue`, `writeResponse` and `isCleaningUp`, which are
+    /// touched both by the thread performing the write and by the CoreBluetooth delegate.
     private let writeLock = NSRecursiveLock()
 
     private let maxPacketSize: Int
 
-    init(peripheral: CBPeripheral, cgmManager: EversenseCGMManager, connectCompletion: @escaping (ConnectFailure?) -> Void) {
+    init(
+        peripheral: CBPeripheral,
+        cgmManager: EversenseCGMManager,
+        connectCompletion: @escaping (PeripheralManager, ConnectFailure?) -> Void
+    ) {
         self.peripheral = peripheral
         self.cgmManager = cgmManager
         self.connectCompletion = connectCompletion
@@ -98,13 +79,9 @@ class PeripheralManager: NSObject {
     func cleanup() {
         writeLock.lock()
         isCleaningUp = true
-        // Drop the pending write so a late response cannot signal a group that
-        // was already left, and the identity of the left group is the one that
-        // was actually pending when cleanup ran.
         let writeAction = writeQueue
         writeQueue = nil
         writeResponse = nil
-        writeError = nil
         packet = nil
         writeLock.unlock()
 
@@ -115,7 +92,6 @@ class PeripheralManager: NSObject {
         try writeSerialQueue.sync { [self] in
             var data = packet.getRequestData()
             guard !data.isEmpty else {
-                // Nothing to send: fail immediately instead of waiting for the timeout.
                 logger.error("Refusing to write an empty request packet", type: .send)
                 throw EversenseError.emptyRequest
             }
@@ -125,7 +101,7 @@ class PeripheralManager: NSObject {
 
             let characteristic: CBCharacteristic
             writeLock.lock()
-            // cleanup() may have run while we were queued waiting for the serial queue
+            // cleanup() may have run while we were queued waiting for the queue
             guard !isCleaningUp else {
                 writeLock.unlock()
                 writeQ.leave()
@@ -143,17 +119,10 @@ class PeripheralManager: NSObject {
             self.packet = packet
             writeQueue = writeQ
             writeResponse = nil
-            writeError = nil
             writeLock.unlock()
 
-            // Absolute deadline: chunk pacing below cannot consume the caller's
-            // timeout budget, and the interval is not truncated to whole seconds.
-            let deadline = DispatchTime.now().advanced(by: .milliseconds(Int((timeout * 1000).rounded())))
-
             if cgmManager.state.security == .none {
-                // Request payloads can contain auth material and health data:
-                // log the packet type and length only.
-                logger.debug("[RAW] Writing \(type(of: packet)) - \(data.count) bytes", type: .send)
+                logger.debug("[RAW] Writing data -> \(data.hexString())", type: .send)
                 peripheral.writeValue(data, for: characteristic, type: .withoutResponse)
             } else {
                 if packet.responseType != Eversense365.PacketIds.AuthenticateV2ResponseId.rawValue {
@@ -161,33 +130,23 @@ class PeripheralManager: NSObject {
                 }
                 let encodedMessage = try EncodingOperations.encode(data: data, chunkSize: maxPacketSize)
                 for message in EncodingOperations.split(data: encodedMessage, chunkSize: maxPacketSize) {
-                    logger.debug("[ENCODED] Writing \(type(of: packet)) chunk - \(message.count) bytes", type: .send)
+                    logger.debug("[ENCODED] Writing data -> \(message.hexString())", type: .send)
 
                     peripheral.writeValue(message, for: characteristic, type: .withoutResponse)
-                    // Pacing for the without-response writes; the deadline above
-                    // already accounts for it.
                     Thread.sleep(forTimeInterval: .milliseconds(100))
                 }
             }
 
-            // Wait for response or timeout deadline...
-            _ = writeQ.wait(timeout: deadline)
+            // Starts after the last chunk, so pacing does not eat into the response time
+            _ = writeQ.wait(timeout: .now().advanced(by: .milliseconds(Int((timeout * 1000).rounded()))))
 
             writeLock.lock()
             writeQueue = nil
-            let writeFailure = writeError
-            let response = writeResponse as? T
+            let result = writeResponse
             writeResponse = nil
-            writeError = nil
             writeLock.unlock()
 
-            // A transmitter NACK or invalid response outranks the timeout: the
-            // caller must be able to tell a device failure from no response.
-            if let writeFailure {
-                throw writeFailure
-            }
-
-            guard let response else {
+            guard let response = try result?.get() as? T else {
                 throw EversenseError.timeout
             }
 
@@ -195,48 +154,16 @@ class PeripheralManager: NSObject {
         }
     }
 
-    /// Signals the pending write that its response (or error) has arrived.
-    /// Returns false when there is no pending write.
-    private func signalPendingWrite() -> Bool {
-        writeLock.lock()
-        let stream = writeQueue
-        writeLock.unlock()
-
-        guard let stream else {
-            logger.warning("No pending writeQueue", type: .receive)
-            return false
-        }
-
-        stream.leave()
-        return true
-    }
-
     private func failConnect(_ reason: ConnectFailure) {
-        completionLock.lock()
-        guard !connectCompleted else {
-            completionLock.unlock()
+        guard link.markFailed() else {
             return
         }
-        connectCompleted = true
-        let completion = connectCompletion
-        connectCompletion = nil
-        completionLock.unlock()
-
-        completion?(reason)
+        connectCompletion(self, reason)
     }
 
     private func succeedConnect() {
-        completionLock.lock()
-        guard !connectCompleted else {
-            completionLock.unlock()
-            return
-        }
-        connectCompleted = true
-        let completion = connectCompletion
-        connectCompletion = nil
-        completionLock.unlock()
-
-        completion?(nil)
+        link.markReady()
+        connectCompletion(self, nil)
     }
 }
 
@@ -313,6 +240,7 @@ extension PeripheralManager: CBPeripheralDelegate {
     func peripheral(_: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: (any Error)?) {
         if let error = error {
             logger.error("Failed to enable notify for \(characteristic.uuid.uuidString): \(error.localizedDescription)")
+            failConnect(.unknown(reason: "Failed to enable notifications: \(error.localizedDescription)"))
         } else {
             logger.info("Successfully enabled notify for \(characteristic.uuid.uuidString)")
 
@@ -328,14 +256,13 @@ extension PeripheralManager: CBPeripheralDelegate {
     private func runHandshakeV2() {
         writeLock.lock()
         guard !isHandshaking else {
-            // A handshake is already running on this link; starting a second one
-            // would interleave auth writes over the same session.
             writeLock.unlock()
             return
         }
         isHandshaking = true
         _needsHandshake = false
         writeLock.unlock()
+        link.restart()
 
         Task { [weak self] in
             guard let self else {
@@ -347,22 +274,11 @@ extension PeripheralManager: CBPeripheralDelegate {
         }
     }
 
-    /// Clears the in-flight handshake flag and records whether the handshake
-    /// succeeded. Synchronous so the lock use stays out of the Task's async
-    /// context.
     private func finishHandshake() {
         writeLock.lock()
         isHandshaking = false
         _needsHandshake = !_securityHandshakeCompleted
         writeLock.unlock()
-    }
-
-    /// Retries the 365 handshake if the last attempt failed; no-op otherwise.
-    func retryHandshakeIfNeeded() {
-        guard needsHandshake else {
-            return
-        }
-        runHandshakeV2()
     }
 
     func peripheral(_: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -401,9 +317,7 @@ extension PeripheralManager: CBPeripheralDelegate {
             }
         }
 
-        // Received payloads can contain auth material and health data: log the
-        // length only.
-        logger.debug("Received payload - \(actualData.count) bytes", type: .receive)
+        logger.debug("Decrypted payload: \(actualData.hexString())", type: .receive)
         framingState.reset()
 
         if handleKeepAlive(actualData) {
@@ -475,13 +389,16 @@ extension PeripheralManager: CBPeripheralDelegate {
         let packet = Eversense365.PushAlarmWithDataPacket(currentGlucose: cgmManager.state.recentGlucoseInMgDl ?? 0)
         let response = packet.parseResponse(data: data)
         guard response.alarm.code != .unknown else {
-            logger.warning("[365] Received unknown alarm: \(response.alarmRaw)", type: .receive)
+            logger.warning("[365] Received unknown alarm: \(response.alarmRaw), data: \(data.hexString())", type: .receive)
             return true
         }
 
         cgmManager.handleAlarm(alarms: EversenseCGMManager.alarms(afterPush: response.alarm, current: cgmManager.state.activeAlarms))
 
-        logger.debug("[365] Received alarm", type: .receive)
+        logger.info(
+            "[365] Received alarm: \(response.alarm.code), datetime: \(response.datetime), data: \(data.hexString())",
+            type: .receive
+        )
         return true
     }
 
@@ -494,11 +411,8 @@ extension PeripheralManager: CBPeripheralDelegate {
 
         let error = handler(data)
 
-        // Fail the pending write with the parsed error instead of letting it
-        // surface as a timeout; an unsolicited error is simply logged by the
-        // handler and dropped.
         writeLock.lock()
-        writeError = error
+        writeResponse = .failure(error)
         let stream = writeQueue
         writeQueue = nil
         writeLock.unlock()
@@ -516,23 +430,19 @@ extension PeripheralManager: CBPeripheralDelegate {
         writeLock.unlock()
 
         guard let activePacket else {
-            logger.error("No active packet - \(actualData.count) bytes", type: .receive)
+            logger.error("No active packet - data: \(actualData.hexString())", type: .receive)
             return
         }
 
         guard activePacket.checkPacket(data: actualData, doChecksum: isE3) else {
             logger
                 .warning(
-                    "Received invalid response, invalid response code or checksum failed - \(actualData.count) bytes",
+                    "Received invalid response, invalid response code or checksum failed - data: \(actualData.hexString())",
                     type: .receive
                 )
 
-            // Fail the pending write with a typed error instead of letting it
-            // surface as a timeout — but only when the packet carries the
-            // pending request's response type (a bad response id or checksum).
-            // A packet of any other type is an unsolicited push: leave the
-            // write waiting for its real response, as before.
-            guard actualData.first == activePacket.responseType else {
+            // Anything else is an unsolicited push or a late reply to a timed-out write: keep waiting for the real response
+            guard activePacket.matchesResponse(actualData) else {
                 return
             }
 
@@ -540,7 +450,7 @@ extension PeripheralManager: CBPeripheralDelegate {
             let stream = writeQueue
             writeQueue = nil
             if stream != nil {
-                writeError = TransmitterError.invalidResponse(receivedLength: actualData.count)
+                writeResponse = .failure(TransmitterError.invalidResponse(receivedLength: actualData.count))
             }
             writeLock.unlock()
 
@@ -552,7 +462,7 @@ extension PeripheralManager: CBPeripheralDelegate {
             actualData = actualData.subdata(in: 1 ..< actualData.count - 2)
         }
 
-        let parsedResponse = activePacket.parseResponse(data: actualData) as AnyObject
+        let parsedResponse = Result { try activePacket.parseResponse(data: actualData) as AnyObject }
 
         writeLock.lock()
         writeResponse = parsedResponse
@@ -561,7 +471,7 @@ extension PeripheralManager: CBPeripheralDelegate {
         writeLock.unlock()
 
         guard let stream else {
-            logger.warning("No pending writeQueue - \(actualData.count) bytes", type: .receive)
+            logger.warning("No pending writeQueue - data: \(actualData.hexString())", type: .receive)
             return
         }
 
@@ -575,6 +485,8 @@ extension PeripheralManager {
         do {
             let _: EversenseE3.SaveBleBondingInformationResponse = try write(EversenseE3.SaveBleBondingInformationPacket())
 
+            // Heartbeats arriving during the full sync must not wait for it
+            link.markReady()
             cgmManager.readGlucoseAfterConnect(self)
             EversenseE3.fullSync(peripheralManager: self, cgmManager: cgmManager)
             succeedConnect()
@@ -688,8 +600,7 @@ extension PeripheralManager {
                     stored.certificateV2 = certificate
                 }
                 guard let certificateData = Data(hexString: certificate) else {
-                    // The certificate is key material: log its length only.
-                    logger.error("Could not parse certificate - \(certificate.count) chars")
+                    logger.error("Could not parse certificate - data: \(certificate)")
                     failConnect(.preconditionFailed(reason: "No cert available..."))
                     return
                 }
@@ -728,6 +639,7 @@ extension PeripheralManager {
             )
 
             securityHandshakeCompleted = true
+            link.markReady()
             cgmManager.readGlucoseAfterConnect(self)
             Eversense365.fullSync(peripheralManager: self, cgmManager: cgmManager)
             succeedConnect()

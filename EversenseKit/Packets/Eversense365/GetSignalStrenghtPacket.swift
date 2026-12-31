@@ -65,8 +65,7 @@ extension Eversense365 {
                     .toUInt64() ?? 0
             )
 
-            // Any bit pattern is a valid Float (NaN, infinities, huge values); the
-            // scaling and narrowing must not trap on garbage input.
+            // Any bit pattern is a valid Float; the scaling and narrowing must not trap on garbage.
             let coupling = Float(bitPattern: signalCoupling)
             let scaled = coupling.isFinite ? coupling * 100 : 0
             let actualSignalStrength = Int(min(max(scaled, -65_536), 65_536))
@@ -77,7 +76,6 @@ extension Eversense365 {
             )
         }
 
-        /// Empty result for a truncated/corrupted response.
         private static let failedResponse = GetSignalStrenghtResponse(rawValue: 0, signalStrength: .NoSignal)
 
         enum Offset {

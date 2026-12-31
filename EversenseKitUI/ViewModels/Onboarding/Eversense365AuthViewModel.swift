@@ -25,13 +25,10 @@ class Eversense365AuthViewModel: ObservableObject {
 
                 let response = try await AuthenticationApi.login(cgmManager: cgmManager, username: username, password: password)
 
-                // Validate before storing: a non-positive expires_in would put
-                // the token straight into the past.
                 guard let tokenExpiration = response.tokenExpiration else {
                     throw EversenseError.invalidTokenExpiration
                 }
 
-                // Throws on failure so a keychain write that didn't stick can't advance onboarding with missing credentials. Merge-write: the account credentials and the fresh token replace the stored ones; the device key pair and certificate survive a re-login.
                 try cgmManager.keychain.updateEversenseCredentials { stored in
                     stored.username = username
                     stored.password = password

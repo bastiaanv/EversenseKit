@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.batteryPercentage)
         }
 
-        func parseResponse(data: Data) -> GetBatteryPercentageResponse {
+        func parseResponse(data: Data) throws -> GetBatteryPercentageResponse {
             guard data.count >= start + 1 else {
                 logger.error("Battery percentage response too short - count: \(data.count)")
-                return GetBatteryPercentageResponse(value: .unknown)
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetBatteryPercentageResponse(

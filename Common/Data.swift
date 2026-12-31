@@ -1,7 +1,5 @@
 extension Data {
     init?(hexString: String) {
-        // Validate up front: empty input, odd length or any non-hex digit is
-        // rejected instead of silently dropping nibbles or dividing by zero.
         guard !hexString.isEmpty, hexString.count.isMultiple(of: 2), hexString.allSatisfy(\.isHexDigit) else {
             return nil
         }
@@ -83,8 +81,7 @@ extension Data {
 
 extension UInt64 {
     func toData(length: Int) -> Data {
-        // A negative count would trap in Data(count:), and lengths > 8 cannot be
-        // represented (the shift would also trap). Invalid lengths yield empty data.
+        // Lengths outside 0...8 would trap, so invalid lengths deliberately yield empty data.
         guard (0 ... 8).contains(length) else {
             return Data()
         }
@@ -100,8 +97,7 @@ extension UInt64 {
 
 extension Int64 {
     func toData(length: Int) -> Data {
-        // A negative count would trap in Data(count:), and lengths > 8 cannot be
-        // represented (the shift would also trap). Invalid lengths yield empty data.
+        // Lengths outside 0...8 would trap, so invalid lengths deliberately yield empty data.
         guard (0 ... 8).contains(length) else {
             return Data()
         }
