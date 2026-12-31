@@ -34,8 +34,6 @@ public struct ActiveAlarm: RawRepresentable, Equatable {
 
     public var rawValue: RawValue {
         var encoded: RawValue = [:]
-        // Store as Int: native UInt8/UInt16 are not property-list objects and do
-        // not survive every persistence round-trip.
         encoded["code"] = Int(code.rawValue)
         encoded["datetime"] = datetime
         encoded["glucoseInMgDl"] = Int(glucoseInMgDl)

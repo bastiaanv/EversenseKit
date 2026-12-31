@@ -353,7 +353,7 @@ extension BluetoothManager: CBCentralManagerDelegate {
             return
         }
 
-        logger.info("Device found! \(name), \(advertisementData)")
+        logger.debug("Device found! \(name), \(advertisementData)")
         scanCompletion(ScanItem(name: name, rssi: rssi.intValue, peripheral: peripheral), nil)
     }
 
