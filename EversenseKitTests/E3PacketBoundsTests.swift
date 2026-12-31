@@ -3,7 +3,8 @@ import Foundation
 import Testing
 
 /// Same conventions as `PacketParserBoundsTests`: truncation sweeps plus well-formed and
-/// oversized payloads; truncated responses must return the failure response, never trap.
+/// oversized payloads; truncated responses must throw, never trap. Glucose and log packets return a
+/// sentinel instead, so one bad record does not abort the whole read.
 /// Odd wire semantics (2-byte index widths, `<< 7` glucose composition, sign discarding) are deliberate.
 struct E3PacketBoundsTests {
     /// Three filler bytes stand in for the flash-register response header (start == 3).
@@ -13,53 +14,54 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 5) func signalStrengthRawRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0xD0, 0x07]) // 2000 -> Excellent
-        let result = EversenseE3.GetSignalStrengthRawPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.signalStrength == .NoSignal)
-        #expect(result.rawValue == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetSignalStrengthRawPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func signalStrengthRawParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func signalStrengthRawParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0xD0, 0x07]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetSignalStrengthRawPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetSignalStrengthRawPacket().parseResponse(data: payload)
         #expect(result.rawValue == 2000)
         #expect(result.signalStrength == .Excellent)
     }
 
     @Test(arguments: 0 ..< 5) func completedCalibrationsCountRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x2A, 0x01]) // 298
-        let result = EversenseE3.GetCompletedCalibrationsCountPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetCompletedCalibrationsCountPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func completedCalibrationsCountParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func completedCalibrationsCountParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x2A, 0x01]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetCompletedCalibrationsCountPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetCompletedCalibrationsCountPacket().parseResponse(data: payload)
         #expect(result.value == 298)
     }
 
     @Test(arguments: 0 ..< 5) func bleDisconnectRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x2C, 0x01]) // 300
-        let result = EversenseE3.GetBleDisconnectPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.interval == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetBleDisconnectPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func bleDisconnectParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func bleDisconnectParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x2C, 0x01]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetBleDisconnectPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetBleDisconnectPacket().parseResponse(data: payload)
         #expect(result.interval == 300)
     }
 
     @Test(arguments: 0 ..< 5) func insertionTimeRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x00, 0x48]) // 09:00:00
-        let result = EversenseE3.GetInsertionTimePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.insertionTime.hour == nil)
-        #expect(result.insertionTime.minute == nil)
-        #expect(result.insertionTime.second == nil)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetInsertionTimePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func insertionTimeParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func insertionTimeParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x00, 0x48]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetInsertionTimePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetInsertionTimePacket().parseResponse(data: payload)
         // hour = 0x48 >> 3 = 9; minute/second are decoded from both bytes.
         #expect(result.insertionTime.hour == 9)
         #expect(result.insertionTime.minute == 0)
@@ -68,15 +70,14 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 5) func lastCalibrationDateRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x21, 0x00]) // 2000-01-01
-        let result = EversenseE3.GetLastCalibrationDatePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.date.year == nil)
-        #expect(result.date.month == nil)
-        #expect(result.date.day == nil)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetLastCalibrationDatePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func lastCalibrationDateParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func lastCalibrationDateParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x21, 0x00]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetLastCalibrationDatePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetLastCalibrationDatePacket().parseResponse(data: payload)
         #expect(result.date.year == 2000)
         #expect(result.date.month == 1)
         #expect(result.date.day == 1)
@@ -84,88 +85,95 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 4) func calibrationReadinessRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x01])
-        let result = EversenseE3.GetCalibrationReadinessPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.calibrationReadiness == .Unknown)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetCalibrationReadinessPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func calibrationReadinessParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func calibrationReadinessParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x01]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetCalibrationReadinessPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetCalibrationReadinessPacket().parseResponse(data: payload)
         #expect(result.calibrationReadiness == .NotEnoughData)
     }
 
     @Test(arguments: 0 ..< 4) func rateFallingThresholdRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x32]) // 50 / 10 = 5.0
-        let result = EversenseE3.GetRateFallingThresholdPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetRateFallingThresholdPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func rateFallingThresholdParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func rateFallingThresholdParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x32]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetRateFallingThresholdPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetRateFallingThresholdPacket().parseResponse(data: payload)
         #expect(result.value == 5.0)
     }
 
     @Test(arguments: 0 ..< 4) func batteryPercentageRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x0B])
-        let result = EversenseE3.GetBatteryPercentagePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == .unknown)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetBatteryPercentagePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func batteryPercentageParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func batteryPercentageParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x0B]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetBatteryPercentagePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetBatteryPercentagePacket().parseResponse(data: payload)
         #expect(result.value == .Percentage100)
     }
 
     @Test(arguments: 0 ..< 4) func highGlucoseAlarmEnabledRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x55])
-        let result = EversenseE3.GetHighGlucoseAlarmEnabledPacket().parseResponse(data: payload.prefix(length))
-        #expect(!result.value)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetHighGlucoseAlarmEnabledPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func highGlucoseAlarmEnabledParsesWellFormedPayload(value: UInt8) {
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func highGlucoseAlarmEnabledParsesWellFormedPayload(value: UInt8) throws {
         let payload = flashHeader + Data([value])
-        let result = EversenseE3.GetHighGlucoseAlarmEnabledPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetHighGlucoseAlarmEnabledPacket().parseResponse(data: payload)
         #expect(result.value == (value == 0x55))
 
-        let oversized = EversenseE3.GetHighGlucoseAlarmEnabledPacket().parseResponse(data: payload + Data([0xFF]))
+        let oversized = try EversenseE3.GetHighGlucoseAlarmEnabledPacket().parseResponse(data: payload + Data([0xFF]))
         #expect(oversized.value == (value == 0x55))
     }
 
     @Test(arguments: 0 ..< 4) func currentCalibrationPhaseRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x01])
-        let result = EversenseE3.GetCurrentCalibrationPhasePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.phase == .UNKNOWN)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetCurrentCalibrationPhasePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func currentCalibrationPhaseParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func currentCalibrationPhaseParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x01]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetCurrentCalibrationPhasePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetCurrentCalibrationPhasePacket().parseResponse(data: payload)
         #expect(result.phase == .WARM_UP)
     }
 
     @Test(arguments: 0 ..< 7) func versionRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x31, 0x32, 0x33, 0x34]) // "1234"
-        let result = EversenseE3.GetVersionPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.version.isEmpty)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetVersionPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [7, 9]) func versionParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [7, 9]) func versionParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x31, 0x32, 0x33, 0x34]) + Data(repeating: 0xFF, count: length - 7)
-        let result = EversenseE3.GetVersionPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetVersionPacket().parseResponse(data: payload)
         #expect(result.version == "1234")
     }
 
     @Test(arguments: 0 ..< 7) func sensorIdRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x31, 0x32, 0x33, 0x34])
-        let result = EversenseE3.GetSensorIdPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.sensorId.isEmpty)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetSensorIdPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [7, 9]) func sensorIdParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [7, 9]) func sensorIdParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x31, 0x32, 0x33, 0x34]) + Data(repeating: 0xFF, count: length - 7)
-        let result = EversenseE3.GetSensorIdPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetSensorIdPacket().parseResponse(data: payload)
         #expect(result.sensorId == Data([0x31, 0x32, 0x33, 0x34]))
     }
 
@@ -200,13 +208,14 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 4) func pingRejectsTruncatedPayload(length: Int) {
         let payload = Data([0x01, 0x02, 0x03, 0x04])
-        let result = EversenseE3.PingPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.transmitterId == "0")
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.PingPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func pingParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func pingParsesWellFormedPayload(length: Int) throws {
         let payload = Data([0x01, 0x02, 0x03, 0x04]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.PingPacket().parseResponse(data: payload)
+        let result = try EversenseE3.PingPacket().parseResponse(data: payload)
         // Little-endian 0x04030201.
         #expect(result.transmitterId == "67305985")
     }
@@ -217,13 +226,14 @@ struct E3PacketBoundsTests {
     }
 
     @Test(arguments: 0 ..< 7) func currentDateTimeRejectsTruncatedPayload(length: Int) {
-        let result = EversenseE3.GetCurrentDateTimePacket().parseResponse(data: currentDateTimePayload.prefix(length))
-        #expect(result.datetime == .distantPast)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetCurrentDateTimePacket().parseResponse(data: currentDateTimePayload.prefix(length))
+        }
     }
 
-    @Test(arguments: [7, 9]) func currentDateTimeParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [7, 9]) func currentDateTimeParsesWellFormedPayload(length: Int) throws {
         let payload = currentDateTimePayload + Data(repeating: 0xFF, count: length - 7)
-        let result = EversenseE3.GetCurrentDateTimePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetCurrentDateTimePacket().parseResponse(data: payload)
         #expect(result.datetime != .distantPast)
     }
 
@@ -425,177 +435,188 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 4) func mmaFeaturesRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x2A])
-        let result = EversenseE3.GetMmaFeaturesPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetMmaFeaturesPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func mmaFeaturesParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func mmaFeaturesParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x2A]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetMmaFeaturesPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetMmaFeaturesPacket().parseResponse(data: payload)
         #expect(result.value == 42)
     }
 
     @Test(arguments: 0 ..< 4) func vibrateModeRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x55])
-        let result = EversenseE3.GetVibrateModePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == nil)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetVibrateModePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func vibrateModeParsesWellFormedPayload(value: UInt8) {
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func vibrateModeParsesWellFormedPayload(value: UInt8) throws {
         let payload = flashHeader + Data([value])
-        let result = EversenseE3.GetVibrateModePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetVibrateModePacket().parseResponse(data: payload)
         #expect(result.value == (value == 0x55))
 
-        let oversized = EversenseE3.GetVibrateModePacket().parseResponse(data: payload + Data([0xFF]))
+        let oversized = try EversenseE3.GetVibrateModePacket().parseResponse(data: payload + Data([0xFF]))
         #expect(oversized.value == (value == 0x55))
     }
 
     @Test(arguments: 0 ..< 4) func isOneCalPhaseRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x55])
-        let result = EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload.prefix(length))
-        #expect(!result.value)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func isOneCalPhaseParsesWellFormedPayload(value: UInt8) {
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func isOneCalPhaseParsesWellFormedPayload(value: UInt8) throws {
         let payload = flashHeader + Data([value])
-        let result = EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload)
         #expect(result.value == (value == 0x55))
 
-        let oversized = EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload + Data([0xFF]))
+        let oversized = try EversenseE3.GetIsOneCalPhasePacket().parseResponse(data: payload + Data([0xFF]))
         #expect(oversized.value == (value == 0x55))
     }
 
     @Test(arguments: 0 ..< 4) func highGlucoseRepeatIntervalRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x0F])
-        let result = EversenseE3.GetHighGlucoseRepeatIntervalPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.interval == .minutes(0))
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetHighGlucoseRepeatIntervalPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func highGlucoseRepeatIntervalParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func highGlucoseRepeatIntervalParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x0F]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetHighGlucoseRepeatIntervalPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetHighGlucoseRepeatIntervalPacket().parseResponse(data: payload)
         #expect(result.interval == .minutes(15))
     }
 
     @Test(arguments: 0 ..< 4) func lowGlucoseRepeatIntervalRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x0F])
-        let result = EversenseE3.GetLowGlucoseRepeatIntervalPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.interval == .minutes(0))
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetLowGlucoseRepeatIntervalPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func lowGlucoseRepeatIntervalParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func lowGlucoseRepeatIntervalParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x0F]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetLowGlucoseRepeatIntervalPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetLowGlucoseRepeatIntervalPacket().parseResponse(data: payload)
         #expect(result.interval == .minutes(15))
     }
 
     @Test(arguments: 0 ..< 4) func predictiveHighAlertsRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x55])
-        let result = EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload.prefix(length))
-        #expect(!result.value)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func predictiveHighAlertsParsesWellFormedPayload(value: UInt8) {
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func predictiveHighAlertsParsesWellFormedPayload(value: UInt8) throws {
         let payload = flashHeader + Data([value])
-        let result = EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload)
         #expect(result.value == (value == 0x55))
 
-        let oversized = EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload + Data([0xFF]))
+        let oversized = try EversenseE3.GetPredictiveHighAlertsPacket().parseResponse(data: payload + Data([0xFF]))
         #expect(oversized.value == (value == 0x55))
     }
 
     @Test(arguments: 0 ..< 4) func predictiveLowAlertsRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x55])
-        let result = EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload.prefix(length))
-        #expect(!result.value)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func predictiveLowAlertsParsesWellFormedPayload(value: UInt8) {
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func predictiveLowAlertsParsesWellFormedPayload(value: UInt8) throws {
         let payload = flashHeader + Data([value])
-        let result = EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload)
         #expect(result.value == (value == 0x55))
 
-        let oversized = EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload + Data([0xFF]))
+        let oversized = try EversenseE3.GetPredictiveLowAlertsPacket().parseResponse(data: payload + Data([0xFF]))
         #expect(oversized.value == (value == 0x55))
     }
 
     @Test(arguments: 0 ..< 4) func predictiveFallingTimeIntervalRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x1E])
-        let result = EversenseE3.GetPredictiveFallingTimeIntervalPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == .minutes(0))
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetPredictiveFallingTimeIntervalPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func predictiveFallingTimeIntervalParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func predictiveFallingTimeIntervalParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x1E]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetPredictiveFallingTimeIntervalPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetPredictiveFallingTimeIntervalPacket().parseResponse(data: payload)
         #expect(result.value == .minutes(30))
     }
 
     @Test(arguments: 0 ..< 4) func predictiveRisingTimeIntervalRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x1E])
-        let result = EversenseE3.GetPredictiveRisingTimeIntervalPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == .minutes(0))
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetPredictiveRisingTimeIntervalPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func predictiveRisingTimeIntervalParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func predictiveRisingTimeIntervalParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x1E]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetPredictiveRisingTimeIntervalPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetPredictiveRisingTimeIntervalPacket().parseResponse(data: payload)
         #expect(result.value == .minutes(30))
     }
 
     @Test(arguments: 0 ..< 4) func rateFallingAlertRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x55])
-        let result = EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload.prefix(length))
-        #expect(!result.value)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func rateFallingAlertParsesWellFormedPayload(value: UInt8) {
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func rateFallingAlertParsesWellFormedPayload(value: UInt8) throws {
         let payload = flashHeader + Data([value])
-        let result = EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload)
         #expect(result.value == (value == 0x55))
 
-        let oversized = EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload + Data([0xFF]))
+        let oversized = try EversenseE3.GetRateFallingAlertPacket().parseResponse(data: payload + Data([0xFF]))
         #expect(oversized.value == (value == 0x55))
     }
 
     @Test(arguments: 0 ..< 4) func rateRisingAlertRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x55])
-        let result = EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload.prefix(length))
-        #expect(!result.value)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func rateRisingAlertParsesWellFormedPayload(value: UInt8) {
+    @Test(arguments: [UInt8(0x55), UInt8(0x00)]) func rateRisingAlertParsesWellFormedPayload(value: UInt8) throws {
         let payload = flashHeader + Data([value])
-        let result = EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload)
         #expect(result.value == (value == 0x55))
 
-        let oversized = EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload + Data([0xFF]))
+        let oversized = try EversenseE3.GetRateRisingAlertPacket().parseResponse(data: payload + Data([0xFF]))
         #expect(oversized.value == (value == 0x55))
     }
 
     @Test(arguments: 0 ..< 4) func rateRisingThresholdRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x32]) // 50 / 10 = 5.0
-        let result = EversenseE3.GetRateRisingThresholdPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetRateRisingThresholdPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [4, 6]) func rateRisingThresholdParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [4, 6]) func rateRisingThresholdParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x32]) + Data(repeating: 0xFF, count: length - 4)
-        let result = EversenseE3.GetRateRisingThresholdPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetRateRisingThresholdPacket().parseResponse(data: payload)
         #expect(result.value == 5.0)
     }
 
     @Test(arguments: 0 ..< 5) func insertionDateRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x21, 0x00]) // 2000-01-01
-        let result = EversenseE3.GetInsertionDatePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.insertionDate.year == nil)
-        #expect(result.insertionDate.month == nil)
-        #expect(result.insertionDate.day == nil)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetInsertionDatePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func insertionDateParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func insertionDateParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x21, 0x00]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetInsertionDatePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetInsertionDatePacket().parseResponse(data: payload)
         #expect(result.insertionDate.year == 2000)
         #expect(result.insertionDate.month == 1)
         #expect(result.insertionDate.day == 1)
@@ -603,15 +624,14 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 5) func nextCalibrationDateRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x21, 0x00])
-        let result = EversenseE3.GetNextCalibrationDatePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.date.year == nil)
-        #expect(result.date.month == nil)
-        #expect(result.date.day == nil)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetNextCalibrationDatePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func nextCalibrationDateParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func nextCalibrationDateParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x21, 0x00]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetNextCalibrationDatePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetNextCalibrationDatePacket().parseResponse(data: payload)
         #expect(result.date.year == 2000)
         #expect(result.date.month == 1)
         #expect(result.date.day == 1)
@@ -619,15 +639,14 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 5) func lastCalibrationTimeRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x00, 0x48]) // 09:00:00
-        let result = EversenseE3.GetLastCalibrationTimePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.time.hour == nil)
-        #expect(result.time.minute == nil)
-        #expect(result.time.second == nil)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetLastCalibrationTimePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func lastCalibrationTimeParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func lastCalibrationTimeParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x00, 0x48]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetLastCalibrationTimePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetLastCalibrationTimePacket().parseResponse(data: payload)
         #expect(result.time.hour == 9)
         #expect(result.time.minute == 0)
         #expect(result.time.second == 0)
@@ -635,15 +654,14 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 5) func nextCalibrationTimeRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x00, 0x48])
-        let result = EversenseE3.GetNextCalibrationTimePacket().parseResponse(data: payload.prefix(length))
-        #expect(result.time.hour == nil)
-        #expect(result.time.minute == nil)
-        #expect(result.time.second == nil)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetNextCalibrationTimePacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func nextCalibrationTimeParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func nextCalibrationTimeParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x00, 0x48]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetNextCalibrationTimePacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetNextCalibrationTimePacket().parseResponse(data: payload)
         #expect(result.time.hour == 9)
         #expect(result.time.minute == 0)
         #expect(result.time.second == 0)
@@ -651,61 +669,66 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 5) func highGlucoseAlarmRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x64, 0x00]) // 100
-        let result = EversenseE3.GetHighGlucoseAlarmPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.valueInMgDl == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetHighGlucoseAlarmPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func highGlucoseAlarmParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func highGlucoseAlarmParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x64, 0x00]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetHighGlucoseAlarmPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetHighGlucoseAlarmPacket().parseResponse(data: payload)
         #expect(result.valueInMgDl == 100)
     }
 
     @Test(arguments: 0 ..< 5) func lowGlucoseAlarmRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x64, 0x00])
-        let result = EversenseE3.GetLowGlucoseAlarmPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.valueInMgDl == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetLowGlucoseAlarmPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func lowGlucoseAlarmParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func lowGlucoseAlarmParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x64, 0x00]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetLowGlucoseAlarmPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetLowGlucoseAlarmPacket().parseResponse(data: payload)
         #expect(result.valueInMgDl == 100)
     }
 
     @Test(arguments: 0 ..< 5) func predictiveFallingThresholdRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x64, 0x00])
-        let result = EversenseE3.GetPredictiveFallingThresholdPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetPredictiveFallingThresholdPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func predictiveFallingThresholdParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func predictiveFallingThresholdParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x64, 0x00]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetPredictiveFallingThresholdPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetPredictiveFallingThresholdPacket().parseResponse(data: payload)
         #expect(result.value == 100)
     }
 
     @Test(arguments: 0 ..< 5) func predictiveRisingThresholdRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x64, 0x00])
-        let result = EversenseE3.GetPredictiveRisingThresholdPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.value == 0)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetPredictiveRisingThresholdPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [5, 7]) func predictiveRisingThresholdParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [5, 7]) func predictiveRisingThresholdParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x64, 0x00]) + Data(repeating: 0xFF, count: length - 5)
-        let result = EversenseE3.GetPredictiveRisingThresholdPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetPredictiveRisingThresholdPacket().parseResponse(data: payload)
         #expect(result.value == 100)
     }
 
     @Test(arguments: 0 ..< 7) func versionExtendedRejectsTruncatedPayload(length: Int) {
         let payload = flashHeader + Data([0x31, 0x32, 0x33, 0x34]) // "1234"
-        let result = EversenseE3.GetVersionExtendedPacket().parseResponse(data: payload.prefix(length))
-        #expect(result.extVersion.isEmpty)
+        #expect(throws: PacketError.responseTooShort(count: length)) {
+            try EversenseE3.GetVersionExtendedPacket().parseResponse(data: payload.prefix(length))
+        }
     }
 
-    @Test(arguments: [7, 9]) func versionExtendedParsesWellFormedPayload(length: Int) {
+    @Test(arguments: [7, 9]) func versionExtendedParsesWellFormedPayload(length: Int) throws {
         let payload = flashHeader + Data([0x31, 0x32, 0x33, 0x34]) + Data(repeating: 0xFF, count: length - 7)
-        let result = EversenseE3.GetVersionExtendedPacket().parseResponse(data: payload)
+        let result = try EversenseE3.GetVersionExtendedPacket().parseResponse(data: payload)
         #expect(result.extVersion == "1234")
     }
 

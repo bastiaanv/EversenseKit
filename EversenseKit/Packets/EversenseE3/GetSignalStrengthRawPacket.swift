@@ -24,10 +24,10 @@ extension EversenseE3 {
             CommandOperations.readTwoByteSerialFlashRegister(memoryAddress: FlashMemory.sensorFieldCurrentRaw)
         }
 
-        func parseResponse(data: Data) -> GetSignalStrengthRawResponse {
+        func parseResponse(data: Data) throws -> GetSignalStrengthRawResponse {
             guard data.count >= start + 2 else {
                 logger.error("Signal strength response too short - count: \(data.count)")
-                return Self.failedResponse
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             let value = UInt16(data[start]) | (UInt16(data[start + 1]) << 8)
@@ -46,7 +46,5 @@ extension EversenseE3 {
 
             return GetSignalStrengthRawResponse(signalStrength: signalStrength, rawValue: value)
         }
-
-        private static let failedResponse = GetSignalStrengthRawResponse(signalStrength: .NoSignal, rawValue: 0)
     }
 }

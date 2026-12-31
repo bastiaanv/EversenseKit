@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readFourByteSerialFlashRegister(memoryAddress: FlashMemory.linkedSensorId)
         }
 
-        func parseResponse(data: Data) -> GetSensorIdResponse {
+        func parseResponse(data: Data) throws -> GetSensorIdResponse {
             guard data.count >= start + 4 else {
                 logger.error("Sensor ID response too short - count: \(data.count)")
-                return GetSensorIdResponse(sensorId: Data())
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetSensorIdResponse(

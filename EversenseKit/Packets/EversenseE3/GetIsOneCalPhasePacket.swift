@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.isOneCalPhase)
         }
 
-        func parseResponse(data: Data) -> GetIsOneCalPhaseResponse {
+        func parseResponse(data: Data) throws -> GetIsOneCalPhaseResponse {
             guard data.count >= start + 1 else {
                 logger.error("Is-one-cal-phase response too short - count: \(data.count)")
-                return GetIsOneCalPhaseResponse(value: false)
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetIsOneCalPhaseResponse(

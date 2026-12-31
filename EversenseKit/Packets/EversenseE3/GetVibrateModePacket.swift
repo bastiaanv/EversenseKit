@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.vibrateMode)
         }
 
-        func parseResponse(data: Data) -> GetVibrateModeResponse {
+        func parseResponse(data: Data) throws -> GetVibrateModeResponse {
             guard data.count >= start + 1 else {
                 logger.error("Vibrate mode response too short - count: \(data.count)")
-                return GetVibrateModeResponse(value: nil)
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetVibrateModeResponse(

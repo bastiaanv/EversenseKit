@@ -22,10 +22,10 @@ extension EversenseE3 {
             CommandOperations.readTwoByteSerialFlashRegister(memoryAddress: FlashMemory.calibrationsMadeInThisPhase)
         }
 
-        func parseResponse(data: Data) -> GetCompletedCalibrationsCountResponse {
+        func parseResponse(data: Data) throws -> GetCompletedCalibrationsCountResponse {
             guard data.count >= start + 2 else {
                 logger.error("Completed calibrations count response too short - count: \(data.count)")
-                return GetCompletedCalibrationsCountResponse(value: 0)
+                throw PacketError.responseTooShort(count: data.count)
             }
 
             return GetCompletedCalibrationsCountResponse(
