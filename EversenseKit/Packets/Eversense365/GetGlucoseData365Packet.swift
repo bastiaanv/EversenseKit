@@ -94,8 +94,7 @@ extension Eversense365 {
                 sensorIdLength = Eversense365.sensorIdLength
             }
 
-            // The raw prefix is a fixed 193 bytes; the remaining offsets shift with
-            // the sensor ID length. Require both before reading.
+            // The raw prefix is a fixed 193 bytes; the remaining offsets shift with the sensor ID length.
             let requiredLength = max(
                 193,
                 Offset.TREND_DIRECTION + sensorIdLength + 1,
@@ -124,9 +123,7 @@ extension Eversense365 {
             )
         }
 
-        /// Empty result for a truncated/corrupted response. 0xFFFF is rejected by
-        /// the caller's `< 0x01C2` sanity check, so a failed parse can never be
-        /// mistaken for a real reading.
+        /// Empty result for a truncated response; 0xFFFF fails the caller's `< 0x01C2` sanity check.
         private static let failedResponse = GetGlucoseDataResponse(
             trend: .flat,
             glucoseDatetime: Date.fromUnix2000(data: Data()),

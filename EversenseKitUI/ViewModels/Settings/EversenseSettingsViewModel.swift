@@ -48,7 +48,6 @@ class EversenseSettingsViewModel: ObservableObject {
     private let logger = EversenseLogger(category: "SettingsViewModel")
 
     private let cgmManager: EversenseCGMManager
-    public let allowCalibrations = FeatureFlags.ALLOW_CALIBRATION
     public let deleteCgm: () -> Void
     public let toTransmitterInfo: () -> Void
     public let toTransmitterSettings: () -> Void

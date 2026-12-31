@@ -4,12 +4,6 @@ extension Eversense365 {
     static let fakeAppVersion = "8.0.4"
     static let logger = EversenseLogger(category: "TransmitterState365")
 
-    /// Sensor ID length in bytes reported by the transmitter during
-    /// GetSensorInformation. Guarded by `sensorIdLengthLock`: fullSync updates it
-    /// on the CGM operation queue while packet parsing reads it on BLE/Task
-    /// threads. A stored 0 (never set, e.g. before the first full sync) falls back
-    /// to the firmware-documented length on read so offsets are never silently
-    /// computed from zero.
     private static let sensorIdLengthLock = NSLock()
     private static var _sensorIdLength = 0x00
 
@@ -17,6 +11,7 @@ extension Eversense365 {
         get {
             sensorIdLengthLock.lock()
             defer { sensorIdLengthLock.unlock() }
+            // 0x00 = not read from the transmitter yet, 0x0A = default length
             return _sensorIdLength == 0x00 ? 0x0A : _sensorIdLength
         }
         set {
@@ -36,15 +31,14 @@ extension Eversense365 {
             let glucoseRange: GetLogRangeResponse = try peripheralManager
                 .write(GetLogRangePacket(communicationVersion: cgmManager.state.communicationProtocol, logType: LogTypes.Glucose))
 
-            let range = RangeCalculator.calculateGlucoseRange(
+            guard let range = RangeCalculator.calculateGlucoseRange(
                 rangeFrom: glucoseRange.rangeFrom,
                 rangeTo: glucoseRange.rangeTo,
                 lastGlucoseTimestamp: lastGlucoseTimestamp
-            )
-
-            let message =
-                "GetLogValuePacket -  from: \(range.from), to: \(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp)"
-            logger.debug(message)
+            ) else {
+                logger.warning("[365] Invalid glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo)")
+                return nil
+            }
 
             let historyResponse: GetGlucoseLogValuesResponse = try peripheralManager
                 .write(GetGlucoseLogValuesPacket(from: range.from, to: range.to), timeout: .seconds(15))
@@ -61,11 +55,14 @@ extension Eversense365 {
                     )
                 }
 
+            logger.info(
+                "[365] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.from)-\(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(historyResponse.glucoseHistory.count), new: \(samples.map(\.logDescription))"
+            )
+
             guard !samples.isEmpty else {
                 return nil
             }
 
-            logger.info("[365] Glucose data read  - timestamp: \(Date.now), count: \(samples.count)")
             return samples
         } catch {
             logger.error("[365] Something went wrong during readGlucoseData: \(error)")
@@ -132,6 +129,9 @@ extension Eversense365 {
             logger.debug("Sending GetActiveAlarmsPacket")
             let alarmsRequest = GetActiveAlarmsPacket(currentGlucose: cgmManager.state.recentGlucoseInMgDl ?? 0)
             let activeAlarms: GetActiveAlarmsResponse = try peripheralManager.write(alarmsRequest)
+            logger.info(
+                "[365] Active alarms: \(activeAlarms.alarms.map(\.code)), signal: \(signalStrength.signalStrength) (\(signalStrength.rawValue)), battery: \(sensorInformation.batteryLevel)%"
+            )
             cgmManager.handleAlarm(alarms: activeAlarms.alarms)
 
             cgmManager.updateState {
@@ -144,6 +144,9 @@ extension Eversense365 {
                 $0.batteryPercentage = sensorInformation.batteryLevel
                 $0.version = sensorInformation.version
                 $0.extVersion = sensorInformation.extVersion
+                $0.transmitterModelNumber = sensorInformation.modelNumber
+                $0.algorithmParameterFormatVersion = sensorInformation.algorithmParameterFormatVersion
+                $0.transmitterOperationStart = sensorInformation.operationStartDate
                 $0.communicationProtocol = sensorInformation.communicationProtocolVersion
                 $0.activatedAt = sensorInformation.insertionDate
                 $0.expiresAt = sensorInformation.insertionDate.addingTimeInterval(.days(365))
@@ -156,6 +159,8 @@ extension Eversense365 {
                 $0.calibrationMode = calibrationInfo.calibrationMode
                 $0.lastCalibration = calibrationInfo.lastCalibration
                 $0.nextCalibration = calibrationInfo.nextCalibration
+                $0.calibrationPhaseStart = calibrationInfo.phaseStart
+                $0.dmsCalibrationPhase = calibrationInfo.dmsPhaseName
 
                 $0.vibrateMode = patientSettings.vibrateMode
                 $0.lowGlucoseAlarmInMgDl = patientSettings.lowGlucoseAlarmInMgDl

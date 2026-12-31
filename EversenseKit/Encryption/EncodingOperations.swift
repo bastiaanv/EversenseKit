@@ -1,11 +1,10 @@
 enum EncodingOperationsError: Error, Equatable {
-    case invalidChunkSize(Int) // payload per chunk must be > 0 bytes
+    case invalidChunkSize(Int)
 }
 
 enum EncodingOperations {
     public static func encode(data: Data, chunkSize: Int = 20) throws -> Data {
-        // chunkSize carries a 2-byte header, so anything <= 2 leaves zero or a
-        // negative payload size and would divide by zero (or worse) below.
+        // chunkSize includes a 2-byte header; <= 2 would leave a zero or negative payload.
         guard chunkSize > 2 else {
             throw EncodingOperationsError.invalidChunkSize(chunkSize)
         }

@@ -129,7 +129,6 @@ extension Eversense365 {
             )
         }
 
-        /// Empty result for a truncated/corrupted response.
         private static let failedResponse = GetPatientSettingsResponse(
             vibrateMode: false,
             disconnectTimeout: .seconds(0),

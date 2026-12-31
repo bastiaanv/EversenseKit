@@ -64,7 +64,7 @@ struct CalibrationView: View {
             }
             .buttonStyle(ActionButtonStyle())
             .padding([.bottom, .horizontal])
-            .disabled(!viewModel.allowCalibrations || viewModel.isLoading)
+            .disabled(viewModel.isLoading)
         }
     }
 
