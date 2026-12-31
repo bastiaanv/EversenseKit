@@ -29,7 +29,7 @@ extension EversenseE3 {
 
         func parseResponse(data: Data) -> PingResponse {
             PingResponse(
-                transmitterId: "\(data.subdata(in: 0 ..< 4).toUInt64())"
+                transmitterId: "\(data.subdata(in: 0 ..< 4).toUInt64() ?? 0)"
             )
         }
     }

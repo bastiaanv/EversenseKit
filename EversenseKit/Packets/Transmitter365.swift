@@ -15,11 +15,14 @@ extension Eversense365 {
             let glucoseRange: GetLogRangeResponse = try peripheralManager
                 .write(GetLogRangePacket(communicationVersion: cgmManager.state.communicationProtocol, logType: LogTypes.Glucose))
 
-            let range = RangeCalculator.calculateGlucoseRange(
+            guard let range = RangeCalculator.calculateGlucoseRange(
                 rangeFrom: glucoseRange.rangeFrom,
                 rangeTo: glucoseRange.rangeTo,
                 lastGlucoseTimestamp: lastGlucoseTimestamp
-            )
+            ) else {
+                logger.warning("[365] Invalid glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo)")
+                return nil
+            }
 
             let historyResponse: GetGlucoseLogValuesResponse = try peripheralManager
                 .write(GetGlucoseLogValuesPacket(from: range.from, to: range.to), timeout: .seconds(15))
@@ -86,7 +89,7 @@ extension Eversense365 {
 
             sensorIdLength = sensorInformation.sensorIdLength
 
-            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - Date.nowWithTimezone()
+            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - (Date.nowWithTimezone() ?? Date.now)
                 .timeIntervalSince1970
             if abs(timeDifference) >= TimeInterval.seconds(10) {
                 logger.info("Updating transmitter datetime -> current date \(sensorInformation.transmitterDatetime)")

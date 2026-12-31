@@ -75,7 +75,7 @@ extension Eversense365 {
                     data: data
                         .subdata(in: Offset.LAST_CALIBRATION_DATETIME_START ..< Offset.LAST_CALIBRATION_DATETIME_END)
                 ),
-                phaseStart: phaseStart.toInt64() / 1024 == 0 ? nil : Date.fromUnix2000(data: phaseStart),
+                phaseStart: (phaseStart.toInt64() ?? 0) / 1024 == 0 ? nil : Date.fromUnix2000(data: phaseStart),
                 dmsPhaseName: Self.dmsPhaseName(
                     phase: data[Offset.CURRENT_CALIBRATION_PHASE],
                     calibrationsPerDay: data[Offset.CALIBRATIONS_PER_DAY]
