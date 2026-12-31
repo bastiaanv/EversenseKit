@@ -15,7 +15,6 @@ class CalibrationViewModel: ObservableObject {
     private let cgmManager: EversenseCGMManager
     private let done: () -> Void
     private let unit: LoopUnit
-    public let allowCalibrations = FeatureFlags.ALLOW_CALIBRATION
     init(cgmManager: EversenseCGMManager, _ unit: LoopUnit, _ done: @escaping () -> Void) {
         self.cgmManager = cgmManager
         self.unit = unit
