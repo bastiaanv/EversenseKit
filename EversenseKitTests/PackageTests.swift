@@ -1,8 +1,10 @@
 @testable import EversenseKit
+import Foundation
 import LoopKit
 import Testing
 
-struct PackageTest {
+// Serialized: these tests share the global Eversense365.sensorIdLength
+@Suite(.serialized) struct PackageTest {
     @Test func glucoseTest() async throws {
         let data =
             Data(
@@ -114,5 +116,44 @@ struct PackageTest {
         let result = packet.parseResponse(data: data)
 
         #expect(result.batteryLevel != 0)
+    }
+
+    @Test func sensorIdLengthFallsBackWhenUnset() {
+        Eversense365.sensorIdLength = 0x00
+        #expect(Eversense365.sensorIdLength == 0x0A)
+
+        Eversense365.sensorIdLength = 0x0B
+        #expect(Eversense365.sensorIdLength == 0x0B)
+
+        // Leave the documented default for other tests.
+        Eversense365.sensorIdLength = 0x0A
+    }
+
+    @Test func sensorIdLengthConcurrentAccessIsSerialized() async throws {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let iterations = 2000
+                let lock = NSLock()
+                var violations = 0
+
+                DispatchQueue.concurrentPerform(iterations: iterations) { index in
+                    if index % 2 == 0 {
+                        Eversense365.sensorIdLength = index % 4 == 0 ? 0x0A : 0x0B
+                    } else {
+                        let value = Eversense365.sensorIdLength
+                        if value != 0x0A && value != 0x0B {
+                            lock.lock()
+                            violations += 1
+                            lock.unlock()
+                        }
+                    }
+                }
+
+                Eversense365.sensorIdLength = 0x0A
+                #expect(violations == 0)
+
+                continuation.resume()
+            }
+        }
     }
 }

@@ -80,13 +80,14 @@ final class BluetoothManager: NSObject {
             return
         }
 
+        // Clear a leftover manual-disconnect flag so an unexpected drop will auto-reconnect.
         stateLock.lock()
+        isManualDisconnect = false
         let currentPeripheral = _peripheral
-        let currentManager = _peripheralManager
         stateLock.unlock()
 
         if let currentPeripheral, currentPeripheral.state == .connected,
-           let currentManager, currentManager.isConfigured, !currentManager.needsHandshake
+           activeManager(for: currentPeripheral)?.linkPhase == .ready
         {
             cgmManager.updateState { $0.connectionStatus = .connected }
             logger.debug("Already connected!")
@@ -94,21 +95,15 @@ final class BluetoothManager: NSObject {
             return
         }
 
-        // Connected but not configured: the pending completions are drained when the PeripheralManager handshake ends.
         if let currentPeripheral, currentPeripheral.state == .connected {
             cgmManager.updateState { $0.connectionStatus = .connecting }
             logger.debug("Connected but not configured -> configuring")
             registerConnectCompletion(completion)
-            configure(currentPeripheral)
+            configureIfNeeded(currentPeripheral)
             return
         }
 
         cgmManager.updateState { $0.connectionStatus = .connecting }
-
-        // Clear a leftover manual-disconnect flag so an unexpected drop below will auto-reconnect.
-        stateLock.lock()
-        isManualDisconnect = false
-        stateLock.unlock()
 
         var target = currentPeripheral
         if target == nil, let identifier = cgmManager.state.peripheralIdentifier {
@@ -197,20 +192,13 @@ final class BluetoothManager: NSObject {
     func disconnect() {
         stateLock.lock()
         isManualDisconnect = true
-        let pending = connectCompletions
-        connectCompletions.removeAll()
         let target = _peripheral
-        let manager = _peripheralManager
         _peripheral = nil
-        _peripheralManager = nil
         stateLock.unlock()
 
         clearScanCompletion()
-
-        // Fail pending connect waiters instead of leaving them dangling.
-        pending.forEach { $0(.preconditionFailed(reason: "Disconnected")) }
-
-        manager?.cleanup()
+        dropManager()
+        finishConnect(.preconditionFailed(reason: "Disconnected"))
 
         guard let target else {
             return
@@ -225,8 +213,30 @@ final class BluetoothManager: NSObject {
         stateLock.unlock()
     }
 
-    private func finishConnect(_ result: ConnectFailure?) {
+    @discardableResult private func dropManager() -> Bool {
         stateLock.lock()
+        let manager = _peripheralManager
+        _peripheralManager = nil
+        stateLock.unlock()
+
+        manager?.cleanup()
+        return manager != nil
+    }
+
+    private func activeManager(for peripheral: CBPeripheral) -> PeripheralManager? {
+        guard let manager = peripheralManager, manager.peripheral.identifier == peripheral.identifier else {
+            return nil
+        }
+        return manager
+    }
+
+    /// A replaced manager's handshake can still end later; its outcome must not reach the waiters of the new link.
+    private func finishConnect(_ result: ConnectFailure?, from manager: PeripheralManager? = nil) {
+        stateLock.lock()
+        if let manager, manager !== _peripheralManager {
+            stateLock.unlock()
+            return
+        }
         let completions = connectCompletions
         connectCompletions.removeAll()
         if result == nil {
@@ -247,7 +257,8 @@ final class BluetoothManager: NSObject {
         stateLock.lock()
         connectFailures += 1
         let failures = connectFailures
-        let delay = min(Double(failures) * 5, 60)
+        // The timer does not fire while the app is suspended, but a pending connect does wake it: retry the first failure at once.
+        let delay = min(Double(failures - 1) * 5, 60)
         stateLock.unlock()
 
         logger.info("Scheduling reconnect in \(Int(delay))s (failed attempts: \(failures))")
@@ -266,29 +277,26 @@ final class BluetoothManager: NSObject {
         }
     }
 
+    private func configureIfNeeded(_ peripheral: CBPeripheral) {
+        let existing = activeManager(for: peripheral)
+
+        switch existing?.linkPhase {
+        case .ready:
+            finishConnect(nil)
+        case .connecting where existing?.isDiscoveryStalled == false:
+            logger.debug("PeripheralManager is already connecting")
+        default:
+            configure(peripheral)
+        }
+    }
+
     /// Set up a connected peripheral. The link may have been connected by a pending connect with no
     /// completion waiting (a system reconnect, or state restoration); it still needs services and
     /// notifications before the transmitter's keep-alives reach us.
     private func configure(_ peripheral: CBPeripheral) {
-        stateLock.lock()
-        _peripheral = peripheral
-        let existing = _peripheralManager
-        stateLock.unlock()
-
         guard let cgmManager = self.cgmManager else {
             logger.error("No cgmManager available")
             finishConnect(.unknown(reason: "No cgmManager available"))
-            return
-        }
-
-        // Reuse an existing manager for this link instead of restarting discovery under a running handshake.
-        if let existing, existing.peripheral.identifier == peripheral.identifier {
-            logger.debug("PeripheralManager already active for this peripheral")
-            if existing.isConfigured, !existing.needsHandshake {
-                finishConnect(nil)
-            } else {
-                existing.retryHandshakeIfNeeded()
-            }
             return
         }
 
@@ -297,15 +305,21 @@ final class BluetoothManager: NSObject {
             $0.peripheralIdentifier = peripheral.identifier
         }
 
-        stateLock.lock()
-        _peripheralManager = PeripheralManager(
+        let manager = PeripheralManager(
             peripheral: peripheral,
             cgmManager: cgmManager,
-            connectCompletion: { [weak self] result in
-                self?.finishConnect(result)
+            connectCompletion: { [weak self] manager, result in
+                self?.finishConnect(result, from: manager)
             }
         )
+
+        stateLock.lock()
+        let previous = _peripheralManager
+        _peripheral = peripheral
+        _peripheralManager = manager
         stateLock.unlock()
+
+        previous?.cleanup()
 
         logger.debug("Connected to transmitter -> Start discovering services...")
         peripheral.discoverServices([CBUUID.serviceUUID])
@@ -318,14 +332,15 @@ extension BluetoothManager: CBCentralManagerDelegate {
 
         switch central.state {
         case .resetting:
-            stateLock.lock()
-            _peripheral = nil
-            _peripheralManager = nil
-            let pending = connectCompletions
-            connectCompletions.removeAll()
-            stateLock.unlock()
+            peripheral = nil
+            dropManager()
+            finishConnect(.unknown(reason: "Bluetooth was resetting"))
 
-            pending.forEach { $0(.unknown(reason: "Bluetooth was resetting")) }
+        case .poweredOff:
+            // iOS does not reliably call didDisconnectPeripheral when Bluetooth is switched off
+            dropManager()
+            finishConnect(.preconditionFailed(reason: "Bluetooth is not powered on"))
+            cgmManager?.updateState { $0.connectionStatus = .idle }
 
         case .poweredOn:
             ensureConnected { error in
@@ -383,11 +398,12 @@ extension BluetoothManager: CBCentralManagerDelegate {
         stateLock.lock()
         let manual = isManualDisconnect
         isManualDisconnect = false
-        let manager = _peripheralManager
-        _peripheralManager = nil
         stateLock.unlock()
 
-        manager?.cleanup()
+        // Without a manager the waiters belong to a connect that is still pending, not to the link that dropped.
+        if dropManager() {
+            finishConnect(.unknown(reason: "Disconnected"))
+        }
 
         guard let cgmManager = cgmManager else {
             return
@@ -414,13 +430,7 @@ extension BluetoothManager: CBCentralManagerDelegate {
     func centralManager(_: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         logger.error("Failed to connect to \(peripheral.name ?? "unknown") - error \(error?.localizedDescription ?? "unknown")")
 
-        stateLock.lock()
-        let manager = _peripheralManager
-        _peripheralManager = nil
-        stateLock.unlock()
-
-        manager?.cleanup()
-
+        dropManager()
         finishConnect(.unknown(reason: "Failed to connect: \(error?.localizedDescription ?? "unknown")"))
         scheduleReconnect()
     }

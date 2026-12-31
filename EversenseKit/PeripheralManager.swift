@@ -2,17 +2,17 @@ import CoreBluetooth
 
 /// Owns one connected CBPeripheral: service discovery, the 365 handshake and request/response writes.
 /// `writeLock` (recursive) guards the mutable write state and is never held while waiting on a response
-/// or calling into `EversenseCGMManager`; `connectCompletion` is guarded separately by `completionLock`.
+/// or calling into `EversenseCGMManager`.
 class PeripheralManager: NSObject {
     private let logger = EversenseLogger(category: "PeripheralManager")
     let peripheral: CBPeripheral
     private let cgmManager: EversenseCGMManager
     private let cryptoUtil = CryptoUtil()
 
-    /// The delegate queue and the handshake Task can both end a connect; only the first outcome may fire the completion.
-    private let completionLock = NSLock()
-    private var connectCompletion: ((ConnectFailure?) -> Void)?
-    private var connectCompleted = false
+    private let link = LinkState()
+    /// Called once per connect attempt; a handshake retry on the same link is a new attempt.
+    private let connectCompletion: (PeripheralManager, ConnectFailure?) -> Void
+    private let createdAt = Date()
 
     private var _securityHandshakeCompleted = false
 
@@ -32,15 +32,17 @@ class PeripheralManager: NSObject {
     private var service: CBService?
     private var requestCharacteristic: CBCharacteristic?
 
-    /// Services and characteristics have been discovered; writes are possible.
-    var isConfigured: Bool {
+    var linkPhase: LinkState.Phase { link.phase }
+
+    /// CoreBluetooth has no discovery timeout, so a discovery that never answers has to be restarted.
+    var isDiscoveryStalled: Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
-        return requestCharacteristic != nil
+        return requestCharacteristic == nil && Date().timeIntervalSince(createdAt) > .seconds(30)
     }
 
     /// The 365 handshake failed on this link, so nothing can be decrypted until it is retried.
-    var needsHandshake: Bool {
+    private var needsHandshake: Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
         return _needsHandshake
@@ -64,7 +66,11 @@ class PeripheralManager: NSObject {
 
     private let maxPacketSize: Int
 
-    init(peripheral: CBPeripheral, cgmManager: EversenseCGMManager, connectCompletion: @escaping (ConnectFailure?) -> Void) {
+    init(
+        peripheral: CBPeripheral,
+        cgmManager: EversenseCGMManager,
+        connectCompletion: @escaping (PeripheralManager, ConnectFailure?) -> Void
+    ) {
         self.peripheral = peripheral
         self.cgmManager = cgmManager
         self.connectCompletion = connectCompletion
@@ -176,31 +182,15 @@ class PeripheralManager: NSObject {
     }
 
     private func failConnect(_ reason: ConnectFailure) {
-        completionLock.lock()
-        guard !connectCompleted else {
-            completionLock.unlock()
+        guard link.markFailed() else {
             return
         }
-        connectCompleted = true
-        let completion = connectCompletion
-        connectCompletion = nil
-        completionLock.unlock()
-
-        completion?(reason)
+        connectCompletion(self, reason)
     }
 
     private func succeedConnect() {
-        completionLock.lock()
-        guard !connectCompleted else {
-            completionLock.unlock()
-            return
-        }
-        connectCompleted = true
-        let completion = connectCompletion
-        connectCompletion = nil
-        completionLock.unlock()
-
-        completion?(nil)
+        link.markReady()
+        connectCompletion(self, nil)
     }
 }
 
@@ -277,6 +267,7 @@ extension PeripheralManager: CBPeripheralDelegate {
     func peripheral(_: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: (any Error)?) {
         if let error = error {
             logger.error("Failed to enable notify for \(characteristic.uuid.uuidString): \(error.localizedDescription)")
+            failConnect(.unknown(reason: "Failed to enable notifications: \(error.localizedDescription)"))
         } else {
             logger.info("Successfully enabled notify for \(characteristic.uuid.uuidString)")
 
@@ -298,6 +289,7 @@ extension PeripheralManager: CBPeripheralDelegate {
         isHandshaking = true
         _needsHandshake = false
         writeLock.unlock()
+        link.restart()
 
         Task { [weak self] in
             guard let self else {
@@ -315,13 +307,6 @@ extension PeripheralManager: CBPeripheralDelegate {
         isHandshaking = false
         _needsHandshake = !_securityHandshakeCompleted
         writeLock.unlock()
-    }
-
-    func retryHandshakeIfNeeded() {
-        guard needsHandshake else {
-            return
-        }
-        runHandshakeV2()
     }
 
     func peripheral(_: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -506,6 +491,8 @@ extension PeripheralManager {
         do {
             let _: EversenseE3.SaveBleBondingInformationResponse = try write(EversenseE3.SaveBleBondingInformationPacket())
 
+            // Usable from here: heartbeats arriving during the full sync must not wait for it.
+            link.markReady()
             cgmManager.readGlucoseAfterConnect(self)
             EversenseE3.fullSync(peripheralManager: self, cgmManager: cgmManager)
             succeedConnect()
@@ -649,6 +636,7 @@ extension PeripheralManager {
             )
 
             securityHandshakeCompleted = true
+            link.markReady()
             cgmManager.readGlucoseAfterConnect(self)
             Eversense365.fullSync(peripheralManager: self, cgmManager: cgmManager)
             succeedConnect()
