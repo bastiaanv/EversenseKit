@@ -5,6 +5,7 @@ import UIKit
 enum DMSApiError: Error, LocalizedError {
     case notAuthenticated
     case invalidURL
+    case rejected(String)
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +13,8 @@ enum DMSApiError: Error, LocalizedError {
             return "Not authenticated - sign in to Eversense DMS first"
         case .invalidURL:
             return "Could not create request URL"
+        case let .rejected(reason):
+            return "Eversense rejected the request: \(reason)"
         }
     }
 }
@@ -709,20 +712,14 @@ enum DMSApi {
         let activeData = try await authorizedGET(url: urlActive, token: token)
         let pendingData = try await authorizedGET(url: urlPending, token: token)
 
-        let active = try LenientDecoding.decodeECMSArray(NowUser.self, from: activeData)
-        let pending = try LenientDecoding.decodeECMSArray(NowUser.self, from: pendingData)
-        if active.skipped + pending.skipped > 0 {
-            logger.warning("NowApp follower list contained malformed records - skipped: \(active.skipped + pending.skipped)")
-        }
-
-        let followers = active.items.map {
+        let followers = try decodeNowUsers(from: activeData).map {
             NowFollowerUI(
                 FollowerEmail: $0.followerEmail,
                 ReferenceName: $0.referenceName,
                 isPending: false
             )
         }
-        let pendingFollowers = pending.items.map {
+        let pendingFollowers = try decodeNowUsers(from: pendingData).map {
             NowFollowerUI(
                 FollowerEmail: $0.followerEmail,
                 ReferenceName: $0.referenceName,
@@ -731,6 +728,16 @@ enum DMSApi {
         }
 
         return followers + pendingFollowers
+    }
+
+    static func decodeNowUsers(from data: Data) throws -> [NowUser] {
+        let response = try JSONDecoder().decode(ECMSResponse<[NowUser]>.self, from: data)
+        guard response.success != false else {
+            let reasons = (response.errors ?? []).map(\.summary).filter { !$0.isEmpty }
+            throw DMSApiError.rejected(reasons.isEmpty ? "ECMS success=false" : reasons.joined(separator: "; "))
+        }
+
+        return response.data ?? []
     }
 
     private static func getLegacyFollowers(cgmManager: EversenseCGMManager, token: String) async throws -> [NowFollowerUI] {
@@ -748,20 +755,14 @@ enum DMSApi {
         let dataFollower = try await authorizedGET(url: urlFollowers, token: token)
         let dataPending = try await authorizedGET(url: urlPending, token: token)
 
-        let followersData = try LenientDecoding.decodeArray(NowFollower.self, from: dataFollower)
-        let pendingData = try LenientDecoding.decodeArray(NowFollower.self, from: dataPending)
-        if followersData.skipped + pendingData.skipped > 0 {
-            logger.warning("Follower list contained malformed records - skipped: \(followersData.skipped + pendingData.skipped)")
-        }
-
-        let followers = followersData.items.map {
+        let followers = try JSONDecoder().decode([NowFollower].self, from: dataFollower).map {
             NowFollowerUI(
                 FollowerEmail: $0.FollowerEmail,
                 ReferenceName: $0.ReferenceName,
                 isPending: false
             )
         }
-        let pending = pendingData.items.map {
+        let pending = try JSONDecoder().decode([NowFollower].self, from: dataPending).map {
             NowFollowerUI(
                 FollowerEmail: $0.FollowerEmail,
                 ReferenceName: $0.ReferenceName,

@@ -29,61 +29,26 @@ struct ErrorSurfacingTests {
         #expect(EversenseE3.handleError(data: Data([128])) == .malformedErrorPayload(length: 1))
     }
 
-    private struct Record: Codable, Equatable {
-        let id: Int
-        let name: String
-    }
-
-    @Test func decodeArrayKeepsValidRecordsAndSkipsMalformed() throws {
-        let json = """
-            [{"id": 1, "name": "a"}, {"id": "not-an-int", "name": "b"}, {"name": "c"}, {"id": 3, "name": "d"}]
-            """
-        let (items, skipped) = try LenientDecoding.decodeArray(Record.self, from: Data(json.utf8))
-        #expect(items == [Record(id: 1, name: "a"), Record(id: 3, name: "d")])
-        #expect(skipped == 2)
-    }
-
-    @Test func legacyFollowerListSurvivesMalformedRecord() throws {
-        let json = """
-            [
-              {"FollowerEmail": "a@example.com", "ReferenceName": "A", "Status": 1},
-              {"FollowerEmail": "b@example.com"},
-              {"FollowerEmail": "c@example.com", "ReferenceName": "C", "Status": 1}
-            ]
-            """
-        let (items, skipped) = try LenientDecoding.decodeArray(NowFollower.self, from: Data(json.utf8))
-        #expect(items.map(\.FollowerEmail) == ["a@example.com", "c@example.com"])
-        #expect(skipped == 1)
-    }
-
-    @Test func decodeArrayThrowsOnNonArray() {
-        #expect(throws: DecodingError.self) {
-            _ = try LenientDecoding.decodeArray(Record.self, from: Data(#"{"id": 1, "name": "a"}"#.utf8))
-        }
-    }
-
-    @Test func decodeECMSArrayValidatesEnvelopeAndSkipsMalformed() throws {
-        let json = #"{"success": true, "data": [{"id": 1, "name": "a"}, {"id": "x", "name": "b"}]}"#
-        let (items, skipped) = try LenientDecoding.decodeECMSArray(Record.self, from: Data(json.utf8))
-        #expect(items == [Record(id: 1, name: "a")])
-        #expect(skipped == 1)
-    }
-
-    @Test func decodeECMSArrayThrowsOnRejectedEnvelope() {
+    @Test func decodeNowUsersThrowsOnRejectedEnvelope() {
         let json = #"{"success": false, "errors": [{"fieldName": "data", "description": "bad"}]}"#
 
         do {
-            _ = try LenientDecoding.decodeECMSArray(Record.self, from: Data(json.utf8))
+            _ = try DMSApi.decodeNowUsers(from: Data(json.utf8))
             Issue.record("Expected the rejected envelope to throw")
         } catch {
-            #expect((error as NSError).domain == "ECMS rejected request")
+            #expect(error.localizedDescription == "Eversense rejected the request: data: bad")
         }
     }
 
-    @Test func decodeECMSArrayWithoutDataIsEmpty() throws {
-        let (items, skipped) = try LenientDecoding.decodeECMSArray(Record.self, from: Data(#"{"success": true}"#.utf8))
-        #expect(items.isEmpty)
-        #expect(skipped == 0)
+    @Test(arguments: [#"{"success": true}"#, #"{"success": true, "data": null}"#, #"{"success": true, "data": []}"#])
+    func decodeNowUsersWithoutFollowersIsEmpty(json: String) throws {
+        #expect(try DMSApi.decodeNowUsers(from: Data(json.utf8)).isEmpty)
+    }
+
+    @Test func decodeNowUsersThrowsOnMalformedList() {
+        #expect(throws: DecodingError.self) {
+            _ = try DMSApi.decodeNowUsers(from: Data(#"{"success": true, "data": [{"status": 1}]}"#.utf8))
+        }
     }
 
     @Test func tokenExpirationRejectsNonPositiveExpiresIn() throws {
