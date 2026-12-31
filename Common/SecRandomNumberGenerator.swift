@@ -6,10 +6,7 @@ enum SecureRandomError: Error {
 }
 
 struct SecRandomNumberGenerator {
-    /// Cryptographically secure random bytes.
-    ///
-    /// Throws instead of trapping when the system RNG is unavailable, so callers
-    /// on security paths can handle the failure explicitly.
+    /// Throws instead of trapping when the system RNG is unavailable.
     static func randomBytes(count: Int) throws -> Data {
         guard count > 0 else {
             return Data()

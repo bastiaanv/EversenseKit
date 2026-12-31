@@ -25,7 +25,6 @@ public struct BatteryReadings: RawRepresentable, Equatable {
 
     public var rawValue: RawValue {
         var encoded: RawValue = [:]
-        // `self.value` explicitly: a local named `value` would shadow the stored data.
         encoded["value"] = self.value
         encoded["datetime"] = datetime
         encoded["recordId"] = Int(recordId)
