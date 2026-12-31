@@ -22,8 +22,13 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.calibrationReadiness)
         }
 
-        func parseResponse(data: Data) -> GetCalibrationReadinessResponse {
-            GetCalibrationReadinessResponse(
+        func parseResponse(data: Data) throws -> GetCalibrationReadinessResponse {
+            guard data.count >= start + 1 else {
+                logger.error("Calibration readiness response too short - count: \(data.count)")
+                throw PacketError.responseTooShort(count: data.count)
+            }
+
+            return GetCalibrationReadinessResponse(
                 calibrationReadiness: CalibrationReadiness(rawValue: data[start]) ?? .Unknown
             )
         }

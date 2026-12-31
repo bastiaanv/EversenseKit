@@ -31,7 +31,8 @@ enum BinaryOperations {
     }
 
     static func toDateArray(date: Date) -> Data {
-        let year = UInt8(Calendar.current.component(.year, from: date) - 2000)
+        // UInt8(Int) traps outside 0...255, e.g. for pre-2000 dates
+        let year = UInt8(min(max(Calendar.current.component(.year, from: date) - 2000, 0), 255))
         let month = UInt8(Calendar.current.component(.month, from: date))
         let day = UInt8(Calendar.current.component(.day, from: date))
 
@@ -51,9 +52,16 @@ enum BinaryOperations {
     }
 
     static func toTimeZoneArray() -> Data {
-        let offset = TimeInterval(Double(abs(TimeZone.current.secondsFromGMT())))
-        let hour = UInt8(offset.hours)
-        let minute = UInt8(offset.minutes.truncatingRemainder(dividingBy: 60))
+        // The sign is not encoded here
+        return timeZoneArray(offsetSeconds: abs(TimeZone.current.secondsFromGMT()))
+    }
+
+    static func timeZoneArray(offsetSeconds: Int) -> Data {
+        let offset = TimeInterval(Double(offsetSeconds))
+        let hours = offset.hours
+        let minutes = offset.minutes.truncatingRemainder(dividingBy: 60)
+        let hour = UInt8(hours.isFinite ? min(max(hours, 0), 31) : 0)
+        let minute = UInt8(minutes.isFinite ? min(max(minutes, 0), 63) : 0)
 
         let byte1 = ((minute & 7) << 5)
         let byte2 = (hour << 3) | ((minute & 56) >> 3)

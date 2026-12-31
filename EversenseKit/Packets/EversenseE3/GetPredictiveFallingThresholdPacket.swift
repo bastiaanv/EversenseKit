@@ -22,8 +22,13 @@ extension EversenseE3 {
             CommandOperations.readTwoByteSerialFlashRegister(memoryAddress: FlashMemory.lowGlucoseTarget)
         }
 
-        func parseResponse(data: Data) -> GetPredictiveFallingThresholdResponse {
-            GetPredictiveFallingThresholdResponse(
+        func parseResponse(data: Data) throws -> GetPredictiveFallingThresholdResponse {
+            guard data.count >= start + 2 else {
+                logger.error("Predictive falling threshold response too short - count: \(data.count)")
+                throw PacketError.responseTooShort(count: data.count)
+            }
+
+            return GetPredictiveFallingThresholdResponse(
                 value: UInt16(data[start]) | (UInt16(data[start + 1]) << 8)
             )
         }

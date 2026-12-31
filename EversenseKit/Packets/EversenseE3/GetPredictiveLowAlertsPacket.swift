@@ -22,8 +22,13 @@ extension EversenseE3 {
             CommandOperations.readSingleByteSerialFlashRegister(memoryAddress: FlashMemory.predictiveLowAlert)
         }
 
-        func parseResponse(data: Data) -> GetPredictiveLowAlertsResponse {
-            GetPredictiveLowAlertsResponse(
+        func parseResponse(data: Data) throws -> GetPredictiveLowAlertsResponse {
+            guard data.count >= start + 1 else {
+                logger.error("Predictive low alerts response too short - count: \(data.count)")
+                throw PacketError.responseTooShort(count: data.count)
+            }
+
+            return GetPredictiveLowAlertsResponse(
                 value: data[start] == 0x55
             )
         }

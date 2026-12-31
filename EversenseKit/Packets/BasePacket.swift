@@ -217,7 +217,11 @@ protocol BasePacket<T> {
     var responseId: UInt8? { get }
 
     func getRequestData() -> Data
-    func parseResponse(data: Data) -> T
+    func parseResponse(data: Data) throws -> T
+}
+
+enum PacketError: Error, Equatable {
+    case responseTooShort(count: Int)
 }
 
 extension BasePacket {
@@ -239,6 +243,10 @@ extension BasePacket {
         default:
             return 0
         }
+    }
+
+    func payload(of data: Data) -> Data {
+        data.subdata(in: min(start, data.count) ..< data.count)
     }
 
     func checkPacket(data: Data, doChecksum: Bool) -> Bool {

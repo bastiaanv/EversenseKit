@@ -50,7 +50,7 @@ class PeripheralManager: NSObject {
     private var framingState = PacketFraming.State()
     private var packet: (any BasePacket)?
     private var writeQueue: EversenseKitDispatchGroup?
-    private var writeResponse: AnyObject?
+    private var writeResponse: Result<AnyObject, any Error>?
     private var isCleaningUp = false
     private let writeSerialQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.peripheralWriteQueue")
 
@@ -142,11 +142,11 @@ class PeripheralManager: NSObject {
 
             writeLock.lock()
             writeQueue = nil
-            let response = writeResponse as? T
+            let result = writeResponse
             writeResponse = nil
             writeLock.unlock()
 
-            guard let response else {
+            guard let response = try result?.get() as? T else {
                 throw NSError(domain: "Timeout has been hit...", code: 0, userInfo: nil)
             }
 
@@ -456,7 +456,7 @@ extension PeripheralManager: CBPeripheralDelegate {
             actualData = actualData.subdata(in: 1 ..< actualData.count - 2)
         }
 
-        let parsedResponse = activePacket.parseResponse(data: actualData) as AnyObject
+        let parsedResponse = Result { try activePacket.parseResponse(data: actualData) as AnyObject }
 
         writeLock.lock()
         writeResponse = parsedResponse

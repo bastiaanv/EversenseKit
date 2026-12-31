@@ -57,6 +57,11 @@ extension TimeInterval {
         self * 100_000
     }
 
+    // UInt8(Double) traps on NaN and outside 0...255
+    var clampedMinutes: UInt8 {
+        minutes.isFinite ? UInt8(min(max(minutes, 0), 255)) : 0
+    }
+
     var minutes: Double {
         self / 60.0
     }

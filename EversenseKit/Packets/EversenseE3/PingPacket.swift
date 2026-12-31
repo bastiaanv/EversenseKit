@@ -27,8 +27,13 @@ extension EversenseE3 {
             return data
         }
 
-        func parseResponse(data: Data) -> PingResponse {
-            PingResponse(
+        func parseResponse(data: Data) throws -> PingResponse {
+            guard data.count >= 4 else {
+                logger.error("Ping response too short - count: \(data.count)")
+                throw PacketError.responseTooShort(count: data.count)
+            }
+
+            return PingResponse(
                 transmitterId: "\(data.subdata(in: 0 ..< 4).toUInt64() ?? 0)"
             )
         }
