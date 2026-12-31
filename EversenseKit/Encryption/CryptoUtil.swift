@@ -176,7 +176,7 @@ class CryptoUtil {
 
     public func decryptPublicKey(fleetKey: String) -> P256.KeyAgreement.PublicKey? {
         guard let b64Encoded = fleetKey.data(using: .utf8), let encryptedBytes = Data(base64Encoded: b64Encoded) else {
-            logger.error("Failed to base64 decode public key: \(fleetKey)")
+            logger.error("Failed to base64 decode public key - length: \(fleetKey.count)")
             return nil
         }
 
@@ -203,7 +203,7 @@ class CryptoUtil {
 
     private func decryptFleetKey(fleetKey: String) -> P256.KeyAgreement.PrivateKey? {
         guard let b64Encoded = fleetKey.data(using: .utf8), let encryptedBytes = Data(base64Encoded: b64Encoded) else {
-            logger.error("Failed to base64 decode fleetkey: \(fleetKey)")
+            logger.error("Failed to base64 decode fleetkey - length: \(fleetKey.count)")
             return nil
         }
 

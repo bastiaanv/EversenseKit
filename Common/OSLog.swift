@@ -20,8 +20,6 @@ class EversenseLogger {
     ) {
         let message = "\(file.file) - \(function)#\(line): \(msg)"
         logger.debug("\(message, privacy: .public)")
-        writeToFile(message, .debug)
-        writeToCgmManager(message, .debug, type: type)
     }
 
     public func info(
