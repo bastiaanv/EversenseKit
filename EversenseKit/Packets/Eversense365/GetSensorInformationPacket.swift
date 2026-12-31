@@ -130,10 +130,12 @@ extension Eversense365 {
                 communicationProtocolVersion: Double(
                     data.subdata(in: Offset.COMM_VERSION_START ..< Offset.COMM_VERSION_END).toUtf8String()
                 ) ?? 0,
-                modelNumber: String(data.subdata(in: Offset.TRANSMITTER_MODEL_START ..< Offset.TRANSMITTER_MODEL_END).toUInt64()),
+                modelNumber: String(
+                    data.subdata(in: Offset.TRANSMITTER_MODEL_START ..< Offset.TRANSMITTER_MODEL_END).toUInt64() ?? 0
+                ),
                 algorithmParameterFormatVersion: Int(data[Offset.GLUCOSE_ALGORITHM_MAJOR_START]) * 10 +
                     Int(data[Offset.GLUCOSE_ALGORITHM_MINOR_START]),
-                operationStartDate: operationStart.toInt64() / 1024 == 0 ? nil : Date.fromUnix2000(data: operationStart)
+                operationStartDate: (operationStart.toInt64() ?? 0) / 1024 == 0 ? nil : Date.fromUnix2000(data: operationStart)
             )
         }
 

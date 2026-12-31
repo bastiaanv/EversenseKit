@@ -15,11 +15,14 @@ extension Eversense365 {
             let glucoseRange: GetLogRangeResponse = try peripheralManager
                 .write(GetLogRangePacket(communicationVersion: cgmManager.state.communicationProtocol, logType: LogTypes.Glucose))
 
-            let range = RangeCalculator.calculateGlucoseRange(
+            guard let range = RangeCalculator.calculateGlucoseRange(
                 rangeFrom: glucoseRange.rangeFrom,
                 rangeTo: glucoseRange.rangeTo,
                 lastGlucoseTimestamp: lastGlucoseTimestamp
-            )
+            ) else {
+                logger.warning("[365] Invalid glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo)")
+                return nil
+            }
 
             let historyResponse: GetGlucoseLogValuesResponse = try peripheralManager
                 .write(GetGlucoseLogValuesPacket(from: range.from, to: range.to), timeout: .seconds(15))

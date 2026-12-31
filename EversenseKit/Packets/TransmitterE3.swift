@@ -24,7 +24,7 @@ extension EversenseE3 {
             )
 
             var glucoseHistory: [GetGlucoseLogResponse] = []
-            for index in range.from ... range.to {
+            for index in range.map({ Array($0.from ... $0.to) }) ?? [] {
                 let pageResponse: GetGlucoseLogResponse = try peripheralManager.write(GetGlucoseLogPacket(index: index))
                 if pageResponse.glucoseInMgDl >= maxGlucose {
                     let message =
@@ -56,7 +56,7 @@ extension EversenseE3 {
             ))
 
             logger.info(
-                "[E3] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.from)-\(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(glucoseHistory.count), new: \(samples.map(\.logDescription))"
+                "[E3] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.map { "\($0.from)-\($0.to)" } ?? "none"), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(glucoseHistory.count), new: \(samples.map(\.logDescription))"
             )
             return samples
         } catch {

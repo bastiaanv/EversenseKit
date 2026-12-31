@@ -68,15 +68,4 @@ extension TimeInterval {
     var days: Double {
         hours / 24.0
     }
-
-    func toNanoseconds() -> Int64? {
-        let nanoseconds = self * 1_000_000_000
-
-        // Double(Int64.max) rounds up to 2^63, so the exclusive upper bound accepts exactly the Doubles Int64 can represent.
-        guard nanoseconds.isFinite, nanoseconds >= Double(Int64.min), nanoseconds < Double(Int64.max) else {
-            return nil
-        }
-
-        return Int64(nanoseconds)
-    }
 }

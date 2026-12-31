@@ -86,43 +86,32 @@ struct TrapSafetyTests {
         #expect(abs(decoded.timeIntervalSince1970 - now.timeIntervalSince1970) < 2)
     }
 
-    @Test func toNanosecondsConvertsValidValues() {
-        #expect(TimeInterval(1).toNanoseconds() == 1_000_000_000)
-        #expect(TimeInterval(0).toNanoseconds() == 0)
-        #expect(TimeInterval(-1).toNanoseconds() == -1_000_000_000)
-        #expect(TimeInterval(0.5).toNanoseconds() == 500_000_000)
-    }
-
-    @Test func toNanosecondsRejectsNonFiniteAndExtremeValues() {
-        #expect(TimeInterval.nan.toNanoseconds() == nil)
-        #expect(TimeInterval.infinity.toNanoseconds() == nil)
-        #expect((-TimeInterval.infinity).toNanoseconds() == nil)
-        #expect(TimeInterval(1e15).toNanoseconds() == nil)
-        #expect(TimeInterval(-1e15).toNanoseconds() == nil)
-    }
-
     @Test func glucoseRangeClampsClockSkew() {
         let future = Date.now.addingTimeInterval(3600)
         let result = RangeCalculator.calculateGlucoseRange(rangeFrom: 0, rangeTo: 100, lastGlucoseTimestamp: future)
 
-        #expect(result.from == 100)
-        #expect(result.to == 100)
+        #expect(result?.from == 100)
+        #expect(result?.to == 100)
     }
 
     @Test func glucoseRangeHandlesNonFiniteTimestamp() {
         let invalid = Date(timeIntervalSince1970: .nan)
         let result = RangeCalculator.calculateGlucoseRange(rangeFrom: 0, rangeTo: 100, lastGlucoseTimestamp: invalid)
 
-        #expect(result.from == 80)
-        #expect(result.to == 100)
+        #expect(result?.from == 80)
+        #expect(result?.to == 100)
     }
 
     @Test func glucoseRangeNormalCase() {
         let past = Date.now.addingTimeInterval(-100_000)
         let result = RangeCalculator.calculateGlucoseRange(rangeFrom: 0, rangeTo: 100, lastGlucoseTimestamp: past)
 
-        #expect(result.from == 80)
-        #expect(result.to == 100)
+        #expect(result?.from == 80)
+        #expect(result?.to == 100)
+    }
+
+    @Test func glucoseRangeRejectsInvertedRange() {
+        #expect(RangeCalculator.calculateGlucoseRange(rangeFrom: 1, rangeTo: 0, lastGlucoseTimestamp: Date.now) == nil)
     }
 
     @Test func calculateRangeGuardsInvertedRange() {
@@ -139,10 +128,21 @@ struct TrapSafetyTests {
         #expect(result.to == 100)
     }
 
-    @Test func calculateRangeWithLastRecordGuardsInvertedRange() {
-        let result = RangeCalculator.calculateRange(lastRecord: 50, rangeFrom: 10, rangeTo: 5)
+    @Test func calculateRangeWithLastRecordRejectsInvertedRange() {
+        #expect(RangeCalculator.calculateRange(lastRecord: 50, rangeFrom: 10, rangeTo: 5) == nil)
+    }
 
-        #expect(result?.from == 50)
+    @Test func calculateRangeWithLastRecordResumesFromCursor() {
+        let result = RangeCalculator.calculateRange(lastRecord: 95, rangeFrom: 0, rangeTo: 100)
+
+        #expect(result?.from == 95)
+        #expect(result?.to == 100)
+    }
+
+    @Test func calculateRangeIgnoresCursorAfterLogRestart() {
+        let result = RangeCalculator.calculateRange(lastRecord: 50, rangeFrom: 1, rangeTo: 5)
+
+        #expect(result?.from == 1)
         #expect(result?.to == 5)
     }
 

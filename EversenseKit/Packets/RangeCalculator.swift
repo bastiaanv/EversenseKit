@@ -1,5 +1,9 @@
 enum RangeCalculator {
-    public static func calculateGlucoseRange(rangeFrom: UInt32, rangeTo: UInt32, lastGlucoseTimestamp: Date) -> RangeCalculation {
+    public static func calculateGlucoseRange(rangeFrom: UInt32, rangeTo: UInt32, lastGlucoseTimestamp: Date) -> RangeCalculation? {
+        guard rangeFrom <= rangeTo else {
+            return nil
+        }
+
         let timeDiff = (Date.now.timeIntervalSince(lastGlucoseTimestamp) / TimeInterval.minutes(5)).rounded(.up)
 
         // Maximum page fetch = 20
@@ -24,18 +28,18 @@ enum RangeCalculator {
     }
 
     public static func calculateRange(lastRecord: UInt32, rangeFrom: UInt32, rangeTo: UInt32) -> RangeCalculation? {
-        if rangeTo == lastRecord {
-            // Already up-to-date
+        guard rangeFrom <= rangeTo, rangeTo != lastRecord else {
             return nil
         }
 
-        let count = rangeTo >= rangeFrom ? min(rangeTo - rangeFrom, 20) : 0
-        var from = max(rangeTo - count, lastRecord)
-        if from < rangeFrom {
-            from = rangeFrom
+        let range = calculateRange(rangeFrom: rangeFrom, rangeTo: rangeTo)
+
+        // A lastRecord beyond rangeTo means the transmitter log restarted, so the stored cursor is stale.
+        guard lastRecord < rangeTo else {
+            return range
         }
 
-        return RangeCalculation(from: from, to: rangeTo)
+        return RangeCalculation(from: max(range.from, lastRecord), to: rangeTo)
     }
 }
 
