@@ -19,7 +19,7 @@ extension Date {
         return result.toData(length: 8)
     }
 
-    static func nowWithTimezone() -> Date {
+    static func nowWithTimezone() -> Date? {
         let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date.now)
         var full = DateComponents()
         full.timeZone = TimeZone.current
@@ -30,7 +30,7 @@ extension Date {
         full.minute = components.minute
         full.second = components.second
 
-        return Calendar.current.date(from: full)!
+        return Calendar.current.date(from: full)
     }
 
     static func fromComponents(date: DateComponents, time: DateComponents, timezone: TimeZone? = nil) -> Date {
@@ -43,10 +43,20 @@ extension Date {
         full.minute = time.minute
         full.second = time.second
 
-        return Calendar.current.date(from: full)!.toLocal()
+        guard let result = Calendar.current.date(from: full) else {
+            // Impossible device components fall back to the codebase epoch instead of trapping.
+            return Date(timeIntervalSince1970: UNIX_2000)
+        }
+
+        return result.toLocal()
     }
 
     static func fromUnix2000(data: Data) -> Date {
-        Date(timeIntervalSince1970: UNIX_2000 + .seconds(Double(data.toInt64() / 1024)))
+        guard let raw = data.toInt64() else {
+            // Only reachable for malformed (> 8 byte) input; fall back to the epoch.
+            return Date(timeIntervalSince1970: UNIX_2000)
+        }
+
+        return Date(timeIntervalSince1970: UNIX_2000 + .seconds(Double(raw / 1024)))
     }
 }

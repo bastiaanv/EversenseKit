@@ -18,7 +18,7 @@ public struct CGMReading: RawRepresentable, Equatable {
 
     public typealias RawValue = [String: Any]
     public init?(rawValue: RawValue) {
-        guard let glucoseInMgDl = rawValue["glucoseInMgDl"] as? UInt16,
+        guard let glucoseInMgDl = rawUnsignedInteger(rawValue["glucoseInMgDl"], as: UInt16.self),
               let datetime = rawValue["datetime"] as? Date,
               let raw = rawValue["raw"] as? String
         else {
@@ -40,14 +40,18 @@ public struct CGMReading: RawRepresentable, Equatable {
     }
 
     public var rawValue: RawValue {
-        var value: RawValue = [:]
-        value["glucoseInMgDl"] = glucoseInMgDl
-        value["datetime"] = datetime
-        value["trend"] = trend?.rawValue
-        value["raw"] = raw
-        value["condition"] = condition?.rawValue
+        var encoded: RawValue = [:]
+        encoded["glucoseInMgDl"] = Int(glucoseInMgDl)
+        encoded["datetime"] = datetime
+        encoded["trend"] = trend?.rawValue
+        encoded["raw"] = raw
+        encoded["condition"] = condition?.rawValue
 
-        return value
+        return encoded
+    }
+
+    var logDescription: String {
+        "\(datetime) \(glucoseInMgDl) mg/dl \(trend.map { "\($0)" } ?? "no trend")"
     }
 }
 

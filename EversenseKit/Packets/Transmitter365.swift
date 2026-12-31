@@ -15,15 +15,14 @@ extension Eversense365 {
             let glucoseRange: GetLogRangeResponse = try peripheralManager
                 .write(GetLogRangePacket(communicationVersion: cgmManager.state.communicationProtocol, logType: LogTypes.Glucose))
 
-            let range = RangeCalculator.calculateGlucoseRange(
+            guard let range = RangeCalculator.calculateGlucoseRange(
                 rangeFrom: glucoseRange.rangeFrom,
                 rangeTo: glucoseRange.rangeTo,
                 lastGlucoseTimestamp: lastGlucoseTimestamp
-            )
-
-            let message =
-                "GetLogValuePacket -  from: \(range.from), to: \(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp)"
-            logger.debug(message)
+            ) else {
+                logger.warning("[365] Invalid glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo)")
+                return nil
+            }
 
             let historyResponse: GetGlucoseLogValuesResponse = try peripheralManager
                 .write(GetGlucoseLogValuesPacket(from: range.from, to: range.to), timeout: .seconds(15))
@@ -43,11 +42,14 @@ extension Eversense365 {
                 cgmManager.updateState { $0.lastReadTimestamp = max($0.lastReadTimestamp ?? .distantPast, newest) }
             }
 
+            logger.info(
+                "[365] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.from)-\(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(historyResponse.glucoseHistory.count), new: \(samples.map(\.logDescription))"
+            )
+
             guard !samples.isEmpty else {
                 return nil
             }
 
-            logger.info("[365] Glucose data read  - timestamp: \(Date.now), count: \(samples.count)")
             return samples
         } catch {
             logger.error("[365] Something went wrong during readGlucoseData: \(error)")
@@ -146,7 +148,7 @@ extension Eversense365 {
 
             sensorIdLength = sensorInformation.sensorIdLength
 
-            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - Date.nowWithTimezone()
+            let timeDifference = sensorInformation.transmitterDatetime.timeIntervalSince1970 - (Date.nowWithTimezone() ?? Date.now)
                 .timeIntervalSince1970
             if abs(timeDifference) >= TimeInterval.seconds(10) {
                 logger.info("Updating transmitter datetime -> current date \(sensorInformation.transmitterDatetime)")
@@ -170,6 +172,9 @@ extension Eversense365 {
             logger.debug("Sending GetActiveAlarmsPacket")
             let alarmsRequest = GetActiveAlarmsPacket(currentGlucose: cgmManager.state.recentGlucoseInMgDl ?? 0)
             let activeAlarms: GetActiveAlarmsResponse = try peripheralManager.write(alarmsRequest)
+            logger.info(
+                "[365] Active alarms: \(activeAlarms.alarms.map(\.code)), signal: \(signalStrength.signalStrength) (\(signalStrength.rawValue)), battery: \(sensorInformation.batteryLevel)%"
+            )
             cgmManager.handleAlarm(alarms: activeAlarms.alarms)
 
             cgmManager.updateState {
@@ -182,6 +187,9 @@ extension Eversense365 {
                 $0.batteryPercentage = sensorInformation.batteryLevel
                 $0.version = sensorInformation.version
                 $0.extVersion = sensorInformation.extVersion
+                $0.transmitterModelNumber = sensorInformation.modelNumber
+                $0.algorithmParameterFormatVersion = sensorInformation.algorithmParameterFormatVersion
+                $0.transmitterOperationStart = sensorInformation.operationStartDate
                 $0.communicationProtocol = sensorInformation.communicationProtocolVersion
                 $0.activatedAt = sensorInformation.insertionDate
                 $0.expiresAt = sensorInformation.insertionDate.addingTimeInterval(.days(365))
@@ -194,6 +202,8 @@ extension Eversense365 {
                 $0.calibrationMode = calibrationInfo.calibrationMode
                 $0.lastCalibration = calibrationInfo.lastCalibration
                 $0.nextCalibration = calibrationInfo.nextCalibration
+                $0.calibrationPhaseStart = calibrationInfo.phaseStart
+                $0.dmsCalibrationPhase = calibrationInfo.dmsPhaseName
 
                 $0.vibrateMode = patientSettings.vibrateMode
                 $0.lowGlucoseAlarmInMgDl = patientSettings.lowGlucoseAlarmInMgDl

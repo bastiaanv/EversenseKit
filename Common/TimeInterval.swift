@@ -68,8 +68,4 @@ extension TimeInterval {
     var days: Double {
         hours / 24.0
     }
-
-    func toNanoseconds() -> Int64 {
-        Int64(self * 1_000_000_000)
-    }
 }

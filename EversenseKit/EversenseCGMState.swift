@@ -40,6 +40,8 @@ public struct GlucoseDisplay: GlucoseDisplayable {
 public struct EversenseCGMState: RawRepresentable, Equatable {
     public typealias RawValue = CGMManager.RawStateValue
 
+    private static let logger = EversenseLogger(category: "EversenseCGMState")
+
     public init(rawValue: RawValue) {
         bleNameString = rawValue["bleNameString"] as? String
         peripheralIdentifier = (rawValue["peripheralIdentifier"] as? String).flatMap(UUID.init)
@@ -56,6 +58,11 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
             ?? lastSynced
         version = rawValue["version"] as? String
         extVersion = rawValue["extVersion"] as? String
+        transmitterModelNumber = rawValue["transmitterModelNumber"] as? String
+        algorithmParameterFormatVersion = rawValue["algorithmParameterFormatVersion"] as? Int
+        transmitterOperationStart = rawValue["transmitterOperationStart"] as? Date
+        calibrationPhaseStart = rawValue["calibrationPhaseStart"] as? Date
+        dmsCalibrationPhase = rawValue["dmsCalibrationPhase"] as? String
         transmitterId = rawValue["transmitterId"] as? String
         shouldUploadToEversenseDMS = rawValue["shouldUploadToEversenseDMS"] as? Bool ?? true
         uploadBatchSize = rawValue["uploadBatchSize"] as? Int ?? 12
@@ -83,7 +90,7 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         repeatLowTimeout = rawValue["repeatLowTimeout"] as? TimeInterval ?? .minutes(15)
         repeatHighTimeout = rawValue["repeatHighTimeout"] as? TimeInterval ?? .minutes(15)
         bleDisconnectTimeout = rawValue["bleDisconnectTimeout"] as? TimeInterval ?? .minutes(5)
-        isFallingRateEnabled = rawValue["isRateEnabled"] as? Bool ?? false
+        isFallingRateEnabled = rawValue["isFallingRateEnabled"] as? Bool ?? false
         isRisingRateEnabled = rawValue["isRisingRateEnabled"] as? Bool ?? false
         rateFallingThreshold = rawValue["rateFallingThreshold"] as? Double ?? 0
         rateRisingThreshold = rawValue["rateRisingThreshold"] as? Double ?? 0
@@ -155,25 +162,25 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         }
 
         if let readingsToUploadRaw = rawValue["readingsToUpload"] as? [CGMReading.RawValue] {
-            readingsToUpload = readingsToUploadRaw.compactMap { CGMReading(rawValue: $0) }
+            readingsToUpload = Self.decodeUploadQueue(readingsToUploadRaw, named: "readingsToUpload")
         } else {
             readingsToUpload = []
         }
 
         if let essentailLogsToUploadRaw = rawValue["essentailLogsToUpload"] as? [CGMReading.RawValue] {
-            essentailLogsToUpload = essentailLogsToUploadRaw.compactMap { CGMReading(rawValue: $0) }
+            essentailLogsToUpload = Self.decodeUploadQueue(essentailLogsToUploadRaw, named: "essentailLogsToUpload")
         } else {
             essentailLogsToUpload = []
         }
 
         if let batteryReadingsToUploadRaw = rawValue["batteryReadingsToUpload"] as? [BatteryReadings.RawValue] {
-            batteryReadingsToUpload = batteryReadingsToUploadRaw.compactMap { BatteryReadings(rawValue: $0) }
+            batteryReadingsToUpload = Self.decodeUploadQueue(batteryReadingsToUploadRaw, named: "batteryReadingsToUpload")
         } else {
             batteryReadingsToUpload = []
         }
 
         if let rawGlucoseReadingsToUploadRaw = rawValue["rawGlucoseReadingsToUpload"] as? [RawGlucoseReading.RawValue] {
-            rawGlucoseReadingsToUpload = rawGlucoseReadingsToUploadRaw.compactMap { RawGlucoseReading(rawValue: $0) }
+            rawGlucoseReadingsToUpload = Self.decodeUploadQueue(rawGlucoseReadingsToUploadRaw, named: "rawGlucoseReadingsToUpload")
         } else {
             rawGlucoseReadingsToUpload = []
         }
@@ -194,6 +201,11 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         value["uploadBatchSize"] = uploadBatchSize
         value["version"] = version
         value["extVersion"] = extVersion
+        value["transmitterModelNumber"] = transmitterModelNumber
+        value["algorithmParameterFormatVersion"] = algorithmParameterFormatVersion
+        value["transmitterOperationStart"] = transmitterOperationStart
+        value["calibrationPhaseStart"] = calibrationPhaseStart
+        value["dmsCalibrationPhase"] = dmsCalibrationPhase
         value["transmitterId"] = transmitterId
         value["sensorId"] = sensorId
         value["communicationProtocol"] = communicationProtocol
@@ -254,6 +266,25 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
         return value
     }
 
+    private static func decodeUploadQueue<Element: RawRepresentable>(
+        _ rawElements: [Element.RawValue],
+        named queueName: String
+    ) -> [Element] where Element.RawValue == [String: Any] {
+        var decoded: [Element] = []
+        decoded.reserveCapacity(rawElements.count)
+
+        for (index, rawElement) in rawElements.enumerated() {
+            guard let element = Element(rawValue: rawElement) else {
+                Self.logger.warning("Skipping undecodable \(queueName) entry at index \(index)")
+                continue
+            }
+
+            decoded.append(element)
+        }
+
+        return decoded
+    }
+
     public var connectionStatus: ConnectionStatus = .idle
     public var bleNameString: String?
     public var peripheralIdentifier: UUID?
@@ -262,6 +293,11 @@ public struct EversenseCGMState: RawRepresentable, Equatable {
     public var lastSynced: Date?
     public var version: String?
     public var extVersion: String?
+    public var transmitterModelNumber: String?
+    public var algorithmParameterFormatVersion: Int?
+    public var transmitterOperationStart: Date?
+    public var calibrationPhaseStart: Date?
+    public var dmsCalibrationPhase: String?
     public var transmitterId: String?
     public var sensorId: Data
     public var communicationProtocol: Double

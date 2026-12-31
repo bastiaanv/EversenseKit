@@ -34,8 +34,6 @@ extension EversenseCGMManager {
         }
     }
 
-    /// Uploads the current value and, when a full batch is queued, the device history.
-    /// The two calls are independent: a failing current-value upload must not block history.
     /// Queues 365 glucose log records as the transmitter logged them, including records without a value,
     /// so Eversense support sees everything the transmitter recorded.
     func enqueueLogForDMS(_ records: [CGMReading]) {
@@ -45,6 +43,8 @@ extension EversenseCGMManager {
         }
     }
 
+    /// Uploads the current value and, when a full batch is queued, the device history.
+    /// The two calls are independent: a failing current-value upload must not block history.
     func uploadToDMS(currentGlucose: CGMReading?) async {
         let shouldUpload: Bool = dmsQueue.sync {
             if isUploadingDMS {
