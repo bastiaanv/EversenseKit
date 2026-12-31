@@ -26,7 +26,7 @@ class Eversense365AuthViewModel: ObservableObject {
                 let response = try await AuthenticationApi.login(cgmManager: cgmManager, username: username, password: password)
 
                 guard let tokenExpiration = response.tokenExpiration else {
-                    throw NSError(domain: "Auth response contained an invalid expires_in", code: -1)
+                    throw EversenseError.invalidTokenExpiration
                 }
 
                 try cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))

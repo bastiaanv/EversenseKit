@@ -153,7 +153,7 @@ final class BluetoothManager: NSObject {
         stateLock.unlock()
 
         guard let manager else {
-            throw NSError(domain: "Not connected", code: -1)
+            throw EversenseError.notConnected
         }
 
         return try manager.write(packet, timeout: timeout)

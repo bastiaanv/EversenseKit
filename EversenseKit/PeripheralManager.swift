@@ -93,7 +93,7 @@ class PeripheralManager: NSObject {
             var data = packet.getRequestData()
             guard !data.isEmpty else {
                 logger.error("Refusing to write an empty request packet", type: .send)
-                throw NSError(domain: "Empty request data", code: 0, userInfo: nil)
+                throw EversenseError.emptyRequest
             }
 
             let writeQ = EversenseKitDispatchGroup()
@@ -105,14 +105,14 @@ class PeripheralManager: NSObject {
             guard !isCleaningUp else {
                 writeLock.unlock()
                 writeQ.leave()
-                throw NSError(domain: "PeripheralManager cleaned up", code: -1)
+                throw EversenseError.connectionClosed
             }
 
             guard let currentCharacteristic = requestCharacteristic else {
                 writeLock.unlock()
                 writeQ.leave()
                 logger.error("Not connected anymore...", type: .send)
-                throw NSError(domain: "Not connected anymore...", code: 0, userInfo: nil)
+                throw EversenseError.notConnected
             }
             characteristic = currentCharacteristic
 
@@ -147,7 +147,7 @@ class PeripheralManager: NSObject {
             writeLock.unlock()
 
             guard let response = try result?.get() as? T else {
-                throw NSError(domain: "Timeout has been hit...", code: 0, userInfo: nil)
+                throw EversenseError.timeout
             }
 
             return response
