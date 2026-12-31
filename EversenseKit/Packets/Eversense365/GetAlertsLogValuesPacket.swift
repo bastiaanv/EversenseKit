@@ -40,6 +40,11 @@ extension Eversense365 {
         }
 
         func parseResponse(data: Data) -> GetAlertLogResponse {
+            guard data.count >= 7 else {
+                logger.error("Alerts log response too short - count: \(data.count)")
+                return GetAlertLogResponse(count: 0, alertHistory: [])
+            }
+
             guard data[6] == LogTypes.Alerts.rawValue else {
                 logger.error("Invalid packet type received - expected: \(LogTypes.Glucose.rawValue), actual: \(data[6])")
                 return GetAlertLogResponse(count: 0, alertHistory: [])

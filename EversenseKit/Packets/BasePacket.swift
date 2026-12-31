@@ -265,6 +265,12 @@ extension BasePacket {
             return true
         }
 
+        // The checksum covers everything before the trailing two bytes; a bare two-byte packet must never verify.
+        guard data.count >= 3 else {
+            logger.error("Response too short for checksum - data: \(data.hexString())")
+            return false
+        }
+
         let packet = Data(data.dropLast(2))
         let calculatedChecksum = BinaryOperations.dataFrom16Bits(value: BinaryOperations.generateChecksumCRC16(data: packet))
         let recievedChecksum = Data(data.subdata(in: data.count - 2 ..< data.count))

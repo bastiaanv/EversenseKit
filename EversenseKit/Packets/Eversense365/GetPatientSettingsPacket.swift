@@ -97,6 +97,11 @@ extension Eversense365 {
         /// 34 -> Battery Temp Thresh Mode Change
         /// 44 -> Battery Temp Thresh Warn
         func parseResponse(data: Data) -> GetPatientSettingsResponse {
+            guard data.count >= Offset.ALARM_LOW_GLUCOSE_REPEAT_INTERVAL + 1 else {
+                logger.error("Patient settings response too short - count: \(data.count)")
+                return Self.failedResponse
+            }
+
             let disconnectTimeout = UInt16(data[Offset.DISCONNECT_TIMEOUT]) | (UInt16(data[Offset.DISCONNECT_TIMEOUT + 1]) << 8)
 
             return GetPatientSettingsResponse(
@@ -123,6 +128,26 @@ extension Eversense365 {
                 repeatHighTimeout: TimeInterval(minutes: Double(data[Offset.ALARM_HIGH_GLUCOSE_REPEAT_INTERVAL]))
             )
         }
+
+        private static let failedResponse = GetPatientSettingsResponse(
+            vibrateMode: false,
+            disconnectTimeout: .seconds(0),
+            highGlucoseEnabled: false,
+            highGlucoseAlarmInMgDl: 0,
+            lowGlucoseAlarmInMgDl: 0,
+            predictionLowEnabled: false,
+            predictionHighEnabled: false,
+            predictionFallingInterval: .minutes(0),
+            predictionRisingInterval: .minutes(0),
+            predictionFallingThreshold: 0,
+            predictionRisingThreshold: 0,
+            rateFallingEnabled: false,
+            rateRisingEnabled: false,
+            rateFallingThreshold: 0,
+            rateRisingThreshold: 0,
+            repeatLowTimeout: .minutes(0),
+            repeatHighTimeout: .minutes(0)
+        )
 
         enum Offset {
             static let TRANSMITTER_NAME_START = 2
