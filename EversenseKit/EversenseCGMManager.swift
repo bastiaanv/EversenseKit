@@ -129,10 +129,15 @@ public class EversenseCGMManager: CGMManager {
 
         // Migrate username/password
         if let username = state.username, let password = state.password {
-            keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
-            updateState {
-                $0.username = nil
-                $0.password = nil
+            do {
+                try keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
+                updateState {
+                    $0.username = nil
+                    $0.password = nil
+                }
+            } catch {
+                let nsError = error as NSError
+                logger.error("Failed to migrate credentials to keychain - domain: \(nsError.domain), code: \(nsError.code)")
             }
         }
     }
@@ -463,17 +468,42 @@ extension KeychainManager {
         }
     }
 
-    func setEversenseCredentials(credentials: Credentials?) {
-        do {
-            try deleteGenericPassword(forService: Self.ServiceKey)
-            guard let session = credentials else {
-                return
-            }
-
-            let sessionData = try JSONEncoder().encode(session)
-            try replaceGenericPassword(sessionData, forService: Self.ServiceKey)
-        } catch {
+    func setEversenseCredentials(credentials: Credentials?, service: String = Self.ServiceKey) throws {
+        guard let credentials else {
+            // LoopKit's delete tolerates "item not found"
+            try deleteGenericPassword(forService: service)
             return
+        }
+
+        let sessionData = try JSONEncoder().encode(credentials)
+        try writeReplacingPrevious(service: service, data: sessionData)
+    }
+
+    func writeReplacingPrevious(service: String, data: Data) throws {
+        try writeReplacingPrevious(
+            data: data,
+            read: { [self] in try? getGenericPasswordForServiceAsData(service) },
+            write: { [self] in try replaceGenericPassword($0, forService: service) },
+            restore: { [self] in try? replaceGenericPassword($0, forService: service) }
+        )
+    }
+
+    // LoopKit's `replaceGenericPassword` deletes before adding, so a failed add would lose the previous item
+    func writeReplacingPrevious(
+        data: Data,
+        read: () -> Data?,
+        write: (Data) throws -> Void,
+        restore: (Data) -> Void
+    ) throws {
+        let previous = read()
+
+        do {
+            try write(data)
+        } catch {
+            if let previous {
+                restore(previous)
+            }
+            throw error
         }
     }
 }

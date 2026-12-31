@@ -12,12 +12,7 @@ struct CryptoUtilTests {
     }
 
     @Test func generateSignature() async throws {
-        let result = CryptoUtil().generateSession(fleetKey: fleetKey)
-        guard let result = result else {
-            throw NSError(domain: "EMPTY result", code: 0, userInfo: nil)
-        }
-
-        let (sessionKey, salt) = result
+        let (sessionKey, salt) = try #require(CryptoUtil().generateSession(fleetKey: fleetKey))
 
         var data = Data([0x06, 0x02, 0x80, 0x00])
         data.append(salt)
@@ -37,14 +32,8 @@ struct CryptoUtilTests {
 
     @Test func generateSalt() async throws {
         let count: Int64 = 1
-        let salt = Data(hexString: "ff9f6b558126b96f")
-        guard let salt = salt else {
-            throw NSError(domain: "EMPTY salt", code: 0, userInfo: nil)
-        }
-
-        guard let saltValue = salt.toInt64() else {
-            throw NSError(domain: "UNSUPPORTED salt", code: 0, userInfo: nil)
-        }
+        let salt = try #require(Data(hexString: "ff9f6b558126b96f"))
+        let saltValue = try #require(salt.toInt64())
 
         let x = (saltValue & Int64(-16384)) | count
         let data = x.toData(length: 8)
@@ -52,11 +41,7 @@ struct CryptoUtilTests {
     }
 
     @Test func generateEncryptionSalt() async throws {
-        let salt = Data(hexString: "a3fbb86fbf38dab8")
-        guard let salt = salt else {
-            throw NSError(domain: "EMPTY salt", code: 0, userInfo: nil)
-        }
-
+        let salt = try #require(Data(hexString: "a3fbb86fbf38dab8"))
         let result = CryptoUtil().generateEncryptionSalt(salt: salt, i: 1)
         #expect(Data(hexString: "01c0b86fbf38dab8") == result)
     }

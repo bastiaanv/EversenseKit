@@ -93,7 +93,7 @@ class PeripheralManager: NSObject {
             var data = packet.getRequestData()
             guard !data.isEmpty else {
                 logger.error("Refusing to write an empty request packet", type: .send)
-                throw NSError(domain: "Empty request data", code: 0, userInfo: nil)
+                throw EversenseError.emptyRequest
             }
 
             let writeQ = EversenseKitDispatchGroup()
@@ -105,14 +105,14 @@ class PeripheralManager: NSObject {
             guard !isCleaningUp else {
                 writeLock.unlock()
                 writeQ.leave()
-                throw NSError(domain: "PeripheralManager cleaned up", code: -1)
+                throw EversenseError.connectionClosed
             }
 
             guard let currentCharacteristic = requestCharacteristic else {
                 writeLock.unlock()
                 writeQ.leave()
                 logger.error("Not connected anymore...", type: .send)
-                throw NSError(domain: "Not connected anymore...", code: 0, userInfo: nil)
+                throw EversenseError.notConnected
             }
             characteristic = currentCharacteristic
 
@@ -147,27 +147,11 @@ class PeripheralManager: NSObject {
             writeLock.unlock()
 
             guard let response = try result?.get() as? T else {
-                throw NSError(domain: "Timeout has been hit...", code: 0, userInfo: nil)
+                throw EversenseError.timeout
             }
 
             return response
         }
-    }
-
-    /// Signals the pending write that its response (or error) has arrived.
-    /// Returns false when there is no pending write.
-    private func signalPendingWrite() -> Bool {
-        writeLock.lock()
-        let stream = writeQueue
-        writeLock.unlock()
-
-        guard let stream else {
-            logger.warning("No pending writeQueue", type: .receive)
-            return false
-        }
-
-        stream.leave()
-        return true
     }
 
     private func failConnect(_ reason: ConnectFailure) {
@@ -420,13 +404,20 @@ extension PeripheralManager: CBPeripheralDelegate {
 
     // E3 (id 128) and 365 (id 255) error responses share the same shape; the ids are
     // exclusive to each family. Returns true when this packet was an error response.
-    private func handleErrorResponse(id: UInt8, handler: (Data) -> Void, data: Data) -> Bool {
+    private func handleErrorResponse(id: UInt8, handler: (Data) -> TransmitterError, data: Data) -> Bool {
         guard data[0] == id else {
             return false
         }
 
-        handler(data)
-        _ = signalPendingWrite()
+        let error = handler(data)
+
+        writeLock.lock()
+        writeResponse = .failure(error)
+        let stream = writeQueue
+        writeQueue = nil
+        writeLock.unlock()
+
+        stream?.leave()
         return true
     }
 
@@ -449,6 +440,21 @@ extension PeripheralManager: CBPeripheralDelegate {
                     "Received invalid response, invalid response code or checksum failed - data: \(actualData.hexString())",
                     type: .receive
                 )
+
+            // Anything else is an unsolicited push or a late reply to a timed-out write: keep waiting for the real response
+            guard activePacket.matchesResponse(actualData) else {
+                return
+            }
+
+            writeLock.lock()
+            let stream = writeQueue
+            writeQueue = nil
+            if stream != nil {
+                writeResponse = .failure(TransmitterError.invalidResponse(receivedLength: actualData.count))
+            }
+            writeLock.unlock()
+
+            stream?.leave()
             return
         }
 

@@ -249,6 +249,10 @@ extension BasePacket {
         data.subdata(in: min(start, data.count) ..< data.count)
     }
 
+    func matchesResponse(_ data: Data) -> Bool {
+        data.first == responseType && (responseId == nil || data.dropFirst().first == responseId)
+    }
+
     func checkPacket(data: Data, doChecksum: Bool) -> Bool {
         // Minlength of a packet is 2
         guard data.count >= 2 else {

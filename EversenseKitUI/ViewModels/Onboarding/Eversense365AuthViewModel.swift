@@ -24,10 +24,15 @@ class Eversense365AuthViewModel: ObservableObject {
                 cgmManager.updateState { $0.apiZone = apiZone }
 
                 let response = try await AuthenticationApi.login(cgmManager: cgmManager, username: username, password: password)
-                cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
+
+                guard let tokenExpiration = response.tokenExpiration else {
+                    throw EversenseError.invalidTokenExpiration
+                }
+
+                try cgmManager.keychain.setEversenseCredentials(credentials: Credentials(username: username, password: password))
                 cgmManager.updateState {
                     $0.accessToken = response.accessToken
-                    $0.accessTokenExpiration = Date.now.addingTimeInterval(.seconds(Double(response.expiresIn)))
+                    $0.accessTokenExpiration = tokenExpiration
                 }
 
                 await MainActor.run {
