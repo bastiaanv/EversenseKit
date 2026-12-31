@@ -54,7 +54,7 @@ extension EversenseE3 {
             ))
 
             logger.info(
-                "[E3] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.map { "\($0.from)-\($0.to)" } ?? "none"), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(glucoseHistory.count), new: \(samples.map(\.logDescription))"
+                "[E3] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.map { "\($0.from)-\($0.to)" } ?? "none"), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(glucoseHistory.count), new: \(samples.count) \(samples.map(\.datetime))"
             )
             return samples
         } catch {

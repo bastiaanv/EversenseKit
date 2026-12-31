@@ -44,10 +44,6 @@ public struct CGMReading: RawRepresentable, Equatable {
 
         return encoded
     }
-
-    var logDescription: String {
-        "\(datetime) \(glucoseInMgDl) mg/dl \(trend.map { "\($0)" } ?? "no trend")"
-    }
 }
 
 public struct CalibrationEvent {

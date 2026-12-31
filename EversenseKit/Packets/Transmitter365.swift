@@ -56,7 +56,7 @@ extension Eversense365 {
                 }
 
             logger.info(
-                "[365] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.from)-\(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(historyResponse.glucoseHistory.count), new: \(samples.map(\.logDescription))"
+                "[365] Glucose log range: \(glucoseRange.rangeFrom)-\(glucoseRange.rangeTo), read: \(range.from)-\(range.to), lastGlucoseTimestamp: \(lastGlucoseTimestamp), records: \(historyResponse.glucoseHistory.count), new: \(samples.count) \(samples.map(\.datetime))"
             )
 
             guard !samples.isEmpty else {

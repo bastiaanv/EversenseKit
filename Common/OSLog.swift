@@ -121,6 +121,11 @@ class EversenseLogger {
         writer.debugLogs()
     }
 
+    // Older versions logged secrets to Documents, which is included in device backups.
+    static func removeLegacyLogs(in documentsDirectory: URL) {
+        try? FileManager.default.removeItem(at: documentsDirectory.appendingPathComponent("eversense"))
+    }
+
     private func writeToFile(_ msg: String, _ type: OSLogEntryLog.Level) {
         writer.append(msg, level: getLevel(type))
     }
@@ -186,6 +191,11 @@ private final class EversenseLogWriter {
 
         dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
+
+        let documentsDirectory = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        queue.async {
+            EversenseLogger.removeLegacyLogs(in: documentsDirectory)
+        }
     }
 
     /// Queues the entry to be appended to the log file. The timestamp is taken here, so it reflects

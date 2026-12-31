@@ -87,4 +87,23 @@ struct LogRedactionTests {
             #expect(url.path.contains("/Caches/"), "log file is not under Caches: \(url.path)")
         }
     }
+
+    @Test func legacyLogsAreRemovedWithoutTouchingOtherDocuments() throws {
+        let fileManager = FileManager.default
+        let documents = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fileManager.removeItem(at: documents) }
+
+        let legacyDir = documents.appendingPathComponent("eversense")
+        try fileManager.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        for name in ["eversense_log.txt", "eversense_log_prev.txt"] {
+            try Data("secret".utf8).write(to: legacyDir.appendingPathComponent(name))
+        }
+        let unrelated = documents.appendingPathComponent("unrelated.txt")
+        try Data("keep".utf8).write(to: unrelated)
+
+        EversenseLogger.removeLegacyLogs(in: documents)
+
+        #expect(!fileManager.fileExists(atPath: legacyDir.path))
+        #expect(fileManager.fileExists(atPath: unrelated.path))
+    }
 }
