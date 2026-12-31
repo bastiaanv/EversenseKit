@@ -1,15 +1,10 @@
 import CoreBluetooth
 
-/// Owns the CoreBluetooth central and the scan/connect lifecycle. Delegate callbacks
-/// arrive on `managerQueue`; mutable state is only touched under `stateLock`, never held
-/// across callbacks or `managerQueue.sync` — a callback running on `managerQueue` takes
-/// `stateLock`, so syncing onto it would deadlock. Lock order: `stateLock` → `EversenseCGMManager.stateLock`.
 final class BluetoothManager: NSObject {
     private let logger = EversenseLogger(category: "BluetoothManager")
     private let managerQueue = DispatchQueue(label: "com.bastiaanv.eversensekit.bluetoothManagerQueue", qos: .unspecified)
     public var cgmManager: EversenseCGMManager?
 
-    /// Assigned in `init` after `super.init` because it takes `self` as its delegate.
     private var centralManager: CBCentralManager!
 
     private let stateLock = NSLock()
@@ -17,10 +12,8 @@ final class BluetoothManager: NSObject {
     private var _peripheralManager: PeripheralManager?
     private var scanCompletion: ((ScanItem?, ScanError?) -> Void)?
 
-    /// Pending connect completions, each called exactly once; overlapping `ensureConnected` calls share the list.
     private var connectCompletions: [(ConnectFailure?) -> Void] = []
 
-    /// Suppresses the auto-reconnect that would otherwise follow an explicit disconnect.
     private var isManualDisconnect = false
 
     private var connectFailures = 0
@@ -80,7 +73,6 @@ final class BluetoothManager: NSObject {
             return
         }
 
-        // Clear a leftover manual-disconnect flag so an unexpected drop will auto-reconnect.
         stateLock.lock()
         isManualDisconnect = false
         let currentPeripheral = _peripheral
@@ -136,7 +128,6 @@ final class BluetoothManager: NSObject {
             }
 
             guard error == nil else {
-                // Surface the scan failure instead of silently dropping the waiter.
                 self.finishConnect(.unknown(reason: "Scan failed: \(error!.describe)"))
                 return
             }
@@ -230,7 +221,7 @@ final class BluetoothManager: NSObject {
         return manager
     }
 
-    /// A replaced manager's handshake can still end later; its outcome must not reach the waiters of the new link.
+    // A replaced manager's handshake can still end later
     private func finishConnect(_ result: ConnectFailure?, from manager: PeripheralManager? = nil) {
         stateLock.lock()
         if let manager, manager !== _peripheralManager {
@@ -257,7 +248,7 @@ final class BluetoothManager: NSObject {
         stateLock.lock()
         connectFailures += 1
         let failures = connectFailures
-        // The timer does not fire while the app is suspended, but a pending connect does wake it: retry the first failure at once.
+        // This timer does not fire while the app is suspended, a pending connect does wake it
         let delay = min(Double(failures - 1) * 5, 60)
         stateLock.unlock()
 
@@ -400,7 +391,7 @@ extension BluetoothManager: CBCentralManagerDelegate {
         isManualDisconnect = false
         stateLock.unlock()
 
-        // Without a manager the waiters belong to a connect that is still pending, not to the link that dropped.
+        // Without a manager the waiters belong to a connect that is still pending
         if dropManager() {
             finishConnect(.unknown(reason: "Disconnected"))
         }
@@ -411,7 +402,6 @@ extension BluetoothManager: CBCentralManagerDelegate {
 
         cgmManager.updateState { $0.connectionStatus = .idle }
 
-        // An explicit disconnect must not bounce straight back into a reconnect.
         guard cgmManager.isOnboarded, !manual else {
             return
         }

@@ -6,7 +6,6 @@ class EversenseLogger {
     private let logger: Logger
     private let writer = EversenseLogWriter.shared
 
-    /// Assigned once by `EversenseCGMManager.init` but read from every logging thread, so access is serialized here.
     private static let cgmManagerLock = NSLock()
     private static var _cgmManager: EversenseCGMManager?
 

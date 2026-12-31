@@ -15,7 +15,6 @@ class CryptoUtil {
     private var salt: Data?
     private var sessionKey: SymmetricKey?
 
-    /// Concurrent `encrypt` calls must never share a CCM nonce; the nonce is derived from `messageCount`.
     private let cryptoLock = NSLock()
 
     func generateSession(fleetKey: String) -> (SymmetricKey, Data)? {
@@ -83,7 +82,6 @@ class CryptoUtil {
     }
 
     func encrypt(data: Data) -> Data {
-        // Reserve the nonce under the lock, then encrypt outside it so a slow AES-CCM run cannot block the counter.
         cryptoLock.lock()
         guard let sessionKey = sessionKey else {
             cryptoLock.unlock()

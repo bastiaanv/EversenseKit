@@ -15,7 +15,6 @@ struct ConcurrencyTests {
                 let churnDone = DispatchSemaphore(value: 0)
                 let concurrent = DispatchQueue(label: "eversensekit.concurrency.stress", attributes: .concurrent)
 
-                // Held while the other threads churn.
                 group.enter()
 
                 for _ in 0 ..< threadCount {
@@ -74,7 +73,7 @@ struct ConcurrencyTests {
         }
     }
 
-    /// The encrypted payload starts with a two-byte nonce index prefix (`messageCount << 2`); concurrent encrypts must never reuse one.
+    // The first two payload bytes hold the nonce index (messageCount << 2)
     @Test func concurrentEncryptNeverReusesNonce() async throws {
         let cryptoUtil = CryptoUtil()
 
@@ -112,7 +111,6 @@ struct ConcurrencyTests {
                 let iterations = 1000
 
                 DispatchQueue.concurrentPerform(iterations: iterations) { index in
-                    // Only nil is written here so no manager instance is needed.
                     EversenseLogger.cgmManager = index % 2 == 0 ? nil : original
                     _ = EversenseLogger.cgmManager
                 }

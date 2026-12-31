@@ -4,7 +4,6 @@ extension Eversense365 {
     static let fakeAppVersion = "8.0.4"
     static let logger = EversenseLogger(category: "TransmitterState365")
 
-    /// Guarded by `sensorIdLengthLock`; a stored 0 (never set) falls back to the firmware-documented length.
     private static let sensorIdLengthLock = NSLock()
     private static var _sensorIdLength = 0x00
 
@@ -12,6 +11,7 @@ extension Eversense365 {
         get {
             sensorIdLengthLock.lock()
             defer { sensorIdLengthLock.unlock() }
+            // 0x00 = not read from the transmitter yet, 0x0A = default length
             return _sensorIdLength == 0x00 ? 0x0A : _sensorIdLength
         }
         set {

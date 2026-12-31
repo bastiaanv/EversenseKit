@@ -870,7 +870,6 @@ enum DMSApi {
         }
     }
 
-    /// Single-flight gate for the token refresh; lock order `tokenRefreshLock` → `stateLock`, never held across an await.
     private static let tokenRefreshLock = NSLock()
     private static var tokenRefreshTask: (id: UUID, task: Task<String?, Never>)?
 
@@ -901,7 +900,6 @@ enum DMSApi {
         tokenRefreshLock.lock()
         defer { tokenRefreshLock.unlock() }
 
-        // Re-check under the lock: another caller may have refreshed meanwhile.
         if let token = validCachedToken(cgmManager: cgmManager) {
             return (token, nil)
         }

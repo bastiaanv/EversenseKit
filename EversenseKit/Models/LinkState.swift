@@ -28,7 +28,7 @@ final class LinkState {
         _phase = .ready
     }
 
-    /// Returns false when this attempt already ended, so the failure must not be reported.
+    // Returns false when this attempt already ended
     func markFailed() -> Bool {
         lock.lock()
         defer { lock.unlock() }

@@ -71,7 +71,6 @@ final class DispatchGroupLifecycleTests: XCTestCase {
     func testConcurrentLeavesAfterCompletedEnterAllowReuse() {
         assertCompletes {
             let group = EversenseKitDispatchGroup()
-            // enter() completes fully (count + group.enter under one lock) before any leave starts.
             group.enter()
             DispatchQueue.concurrentPerform(iterations: 8) { _ in
                 group.leave()

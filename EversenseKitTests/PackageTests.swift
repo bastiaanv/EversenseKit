@@ -125,7 +125,6 @@ import Testing
         Eversense365.sensorIdLength = 0x0B
         #expect(Eversense365.sensorIdLength == 0x0B)
 
-        // Leave the documented default for other tests.
         Eversense365.sensorIdLength = 0x0A
     }
 

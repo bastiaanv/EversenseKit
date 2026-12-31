@@ -1,8 +1,5 @@
 import CoreBluetooth
 
-/// Owns one connected CBPeripheral: service discovery, the 365 handshake and request/response writes.
-/// `writeLock` (recursive) guards the mutable write state and is never held while waiting on a response
-/// or calling into `EversenseCGMManager`.
 class PeripheralManager: NSObject {
     private let logger = EversenseLogger(category: "PeripheralManager")
     let peripheral: CBPeripheral
@@ -10,13 +7,11 @@ class PeripheralManager: NSObject {
     private let cryptoUtil = CryptoUtil()
 
     private let link = LinkState()
-    /// Called once per connect attempt; a handshake retry on the same link is a new attempt.
     private let connectCompletion: (PeripheralManager, ConnectFailure?) -> Void
     private let createdAt = Date()
 
     private var _securityHandshakeCompleted = false
 
-    /// Set once the 365 auth flow derived a session key; the handshake Task writes it and the delegate queue reads it under `writeLock`.
     private var securityHandshakeCompleted: Bool {
         get {
             writeLock.lock()
@@ -34,7 +29,7 @@ class PeripheralManager: NSObject {
 
     var linkPhase: LinkState.Phase { link.phase }
 
-    /// CoreBluetooth has no discovery timeout, so a discovery that never answers has to be restarted.
+    // CoreBluetooth has no discovery timeout
     var isDiscoveryStalled: Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -49,7 +44,6 @@ class PeripheralManager: NSObject {
     }
     private var _needsHandshake = false
 
-    /// A 365 handshake is running; a second one must not start over the same link.
     private var isHandshaking = false
     private var responseCharacteristic: CBCharacteristic?
 
@@ -85,7 +79,6 @@ class PeripheralManager: NSObject {
     func cleanup() {
         writeLock.lock()
         isCleaningUp = true
-        // Drop the pending write so a late response cannot signal a group that was already left.
         let writeAction = writeQueue
         writeQueue = nil
         writeResponse = nil
@@ -99,7 +92,6 @@ class PeripheralManager: NSObject {
         try writeSerialQueue.sync { [self] in
             var data = packet.getRequestData()
             guard !data.isEmpty else {
-                // Nothing to send: fail immediately instead of waiting for the timeout.
                 logger.error("Refusing to write an empty request packet", type: .send)
                 throw NSError(domain: "Empty request data", code: 0, userInfo: nil)
             }
@@ -141,12 +133,11 @@ class PeripheralManager: NSObject {
                     logger.debug("[ENCODED] Writing data -> \(message.hexString())", type: .send)
 
                     peripheral.writeValue(message, for: characteristic, type: .withoutResponse)
-                    // Pacing for the without-response writes
                     Thread.sleep(forTimeInterval: .milliseconds(100))
                 }
             }
 
-            // Starts after the last chunk, so pacing does not shorten the time the transmitter has to respond.
+            // Starts after the last chunk, so pacing does not eat into the response time
             _ = writeQ.wait(timeout: .now().advanced(by: .milliseconds(Int((timeout * 1000).rounded()))))
 
             writeLock.lock()
@@ -299,7 +290,6 @@ extension PeripheralManager: CBPeripheralDelegate {
         }
     }
 
-    /// Clears the handshake flag; synchronous so the lock use stays out of the Task's async context.
     private func finishHandshake() {
         writeLock.lock()
         isHandshaking = false
@@ -489,7 +479,7 @@ extension PeripheralManager {
         do {
             let _: EversenseE3.SaveBleBondingInformationResponse = try write(EversenseE3.SaveBleBondingInformationPacket())
 
-            // Usable from here: heartbeats arriving during the full sync must not wait for it.
+            // Heartbeats arriving during the full sync must not wait for it
             link.markReady()
             cgmManager.readGlucoseAfterConnect(self)
             EversenseE3.fullSync(peripheralManager: self, cgmManager: cgmManager)

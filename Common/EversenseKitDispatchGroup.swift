@@ -1,5 +1,3 @@
-/// Reference-counted DispatchGroup wrapper. enter()/leave() update `count` and the
-/// DispatchGroup under `lock` together, so the group can never see a leave before its enter.
 final class EversenseKitDispatchGroup {
     private let group = DispatchGroup()
     private let lock = NSLock()
