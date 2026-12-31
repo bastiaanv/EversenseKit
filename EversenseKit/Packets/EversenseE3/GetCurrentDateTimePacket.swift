@@ -28,7 +28,6 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) throws -> GetCurrentDateTimeResponse {
-            // Date, time and timezone-offset components must all be present.
             guard data.count >= start + 7 else {
                 logger.error("Current datetime response too short - count: \(data.count)")
                 throw PacketError.responseTooShort(count: data.count)

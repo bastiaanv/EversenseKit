@@ -31,7 +31,7 @@ enum BinaryOperations {
     }
 
     static func toDateArray(date: Date) -> Data {
-        // UInt8(...) traps outside 0...255 (pre-2000 or far-future dates); saturate into the wire field range instead.
+        // UInt8(Int) traps outside 0...255, e.g. for pre-2000 dates
         let year = UInt8(min(max(Calendar.current.component(.year, from: date) - 2000, 0), 255))
         let month = UInt8(Calendar.current.component(.month, from: date))
         let day = UInt8(Calendar.current.component(.day, from: date))
@@ -52,11 +52,10 @@ enum BinaryOperations {
     }
 
     static func toTimeZoneArray() -> Data {
-        // abs() keeps the historical sign-discarding wire semantics.
+        // The sign is not encoded here
         return timeZoneArray(offsetSeconds: abs(TimeZone.current.secondsFromGMT()))
     }
 
-    /// Encodes a UTC offset in seconds, clamping components into the wire field widths (5 hour bits, 6 minute bits) so the narrowing conversions cannot trap.
     static func timeZoneArray(offsetSeconds: Int) -> Data {
         let offset = TimeInterval(Double(offsetSeconds))
         let hours = offset.hours

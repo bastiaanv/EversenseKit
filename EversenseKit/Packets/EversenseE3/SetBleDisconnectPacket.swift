@@ -18,7 +18,7 @@ extension EversenseE3 {
         }
 
         func getRequestData() -> Data {
-            // UInt16(interval) traps on negative, NaN or out-of-range values; clamp instead.
+            // UInt16(Double) traps on NaN and outside 0...65535
             let seconds = interval.isFinite ? min(max(interval, 0), Double(UInt16.max)) : 0
             return CommandOperations.writeTwoByteSerialFlashRegister(
                 memoryAddress: FlashMemory.bleDisconnect,

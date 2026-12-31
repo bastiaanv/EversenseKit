@@ -39,7 +39,6 @@ extension EversenseE3 {
         }
 
         func parseResponse(data: Data) -> EversenseE3.GetAlertLogResponse {
-            // Index (2 bytes), date, time and alarm flag must all be present.
             guard data.count >= start + 8 else {
                 logger.error("Alert log response too short - count: \(data.count)")
                 return GetAlertLogResponse(index: 0, datetime: .distantPast, alarm: .unknown)

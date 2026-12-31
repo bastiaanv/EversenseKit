@@ -2,12 +2,8 @@
 import Foundation
 import Testing
 
-/// Same conventions as `PacketParserBoundsTests`: truncation sweeps plus well-formed and
-/// oversized payloads; truncated responses must throw, never trap. Glucose and log packets return a
-/// sentinel instead, so one bad record does not abort the whole read.
-/// Odd wire semantics (2-byte index widths, `<< 7` glucose composition, sign discarding) are deliberate.
 struct E3PacketBoundsTests {
-    /// Three filler bytes stand in for the flash-register response header (start == 3).
+    // Flash-register responses start with a 3-byte address
     private var flashHeader: Data {
         Data([0xAC, 0x00, 0x00])
     }
@@ -199,7 +195,6 @@ struct E3PacketBoundsTests {
     }
 
     @Test(arguments: [4, 5, 6]) func calibrationLogRangeParsesWellFormedPayload(length: Int) {
-        // The calibration layout needs only 4 bytes; 5-6 byte payloads must still parse despite the wider glucose guard.
         let payload = Data([0x01, 0x00, 0x02, 0x00]) + Data(repeating: 0xFF, count: length - 4)
         let result = EversenseE3.GetLogRangePacket(type: .calibration).parseResponse(data: payload)
         #expect(result.rangeFrom == 1)
@@ -244,7 +239,6 @@ struct E3PacketBoundsTests {
 
     @Test(arguments: 0 ..< 13) func currentGlucoseRejectsTruncatedPayload(length: Int) {
         let result = EversenseE3.GetCurrentGlucosePacket().parseResponse(data: currentGlucosePayload.prefix(length))
-        // 0xFFFF is rejected by the caller's sanity check, never read as glucose.
         #expect(result.glucoseInMgDl == 0xFFFF)
         #expect(result.datetime == .distantPast)
         #expect(result.trend == .flat)
@@ -332,7 +326,6 @@ struct E3PacketBoundsTests {
     }
 
     @Test(arguments: [1, 5, 13]) func glucoseAlertsAndStatusPadsShortPayload(length: Int) {
-        // The padding keeps the flag reads in bounds; a single flag byte still reports the alarm.
         let payload = Data([0x02]) + Data(repeating: 0, count: length - 1)
         let result = EversenseE3.GetGlucoseAlertsAndStatusPacket(currentGlucose: 180).parseResponse(data: payload)
         #expect(result.alarms.count == 1)
@@ -350,13 +343,11 @@ struct E3PacketBoundsTests {
     @Test func appVersionParsesValidVersion() {
         #expect(EversenseE3.SetAppVersionPacket.parseAppVersion(version: "8.0.1") == Data([0x01, 0x00, 0x00, 0x08]))
         #expect(EversenseE3.SetAppVersionPacket.parseAppVersion(version: "255.255.255") == Data([0xFF, 0x00, 0xFF, 0xFF]))
-        // Extra components are ignored; the asymmetric byte layout is kept.
         #expect(EversenseE3.SetAppVersionPacket.parseAppVersion(version: "1.2.3.4") == Data([0x03, 0x00, 0x02, 0x01]))
     }
 
     @Test(arguments: ["", "1", "1.2", "1.2.", "a.b.c", "1.2.300", "256.0.0", "-1.0.0", "1.-2.3"])
     func appVersionRejectsInvalidVersions(version: String) {
-        // Missing, non-numeric and out-of-range components (which would trap in the UInt8 narrowing) are rejected.
         #expect(EversenseE3.SetAppVersionPacket.parseAppVersion(version: version) == nil)
     }
 
@@ -377,7 +368,6 @@ struct E3PacketBoundsTests {
             expected = 0
         }
 
-        // The two-byte payload sits before the trailing checksum.
         let encoded = UInt16(data[4]) | (UInt16(data[5]) << 8)
         #expect(encoded == expected)
     }
@@ -400,7 +390,6 @@ struct E3PacketBoundsTests {
     }
 
     @Test func alreadySafeSetPacketsBuildFixedWidthPayloads() {
-        // These pass pre-sized values to CommandOperations, which guards the payload length; no trapping conversion to fix.
         #expect(EversenseE3.SetRateFallingThresholdPacket(value: UInt8.max).getRequestData().count == 7)
         #expect(EversenseE3.SetLowGlucoseAlarmPacket(value: 0).getRequestData().count == 8)
         #expect(EversenseE3.SetLowGlucoseAlarmPacket(value: UInt16.max).getRequestData().count == 8)
@@ -421,7 +410,6 @@ struct E3PacketBoundsTests {
         let minutes = interval.minutes
         let expected: UInt8 = minutes.isFinite ? UInt8(min(max(minutes, 0), 255)) : 0
 
-        // The Night and low/day variants share the day packet's single-byte write layout.
         let highNight = EversenseE3.SetHighGlucoseRepeatIntervalNightPacket(interval: interval).getRequestData()
         let lowDay = EversenseE3.SetLowGlucoseRepeatIntervalDayPacket(interval: interval).getRequestData()
         let lowNight = EversenseE3.SetLowGlucoseRepeatIntervalNightPacket(interval: interval).getRequestData()
@@ -733,13 +721,11 @@ struct E3PacketBoundsTests {
     }
 
     @Test func payloadClampsStartToReceivedLength() {
-        // GetSensorIdPacket has start == 3 (flash-register response).
         let sensorId = EversenseE3.GetSensorIdPacket()
         #expect(sensorId.payload(of: Data()).isEmpty)
-        #expect(sensorId.payload(of: Data([0x01, 0x02])).isEmpty) // start clamped to count
+        #expect(sensorId.payload(of: Data([0x01, 0x02])).isEmpty)
         #expect(sensorId.payload(of: Data([0x01, 0x02, 0x03, 0x04, 0x05])) == Data([0x04, 0x05]))
 
-        // PingPacket and GetCurrentGlucosePacket have start == 0.
         #expect(EversenseE3.PingPacket().payload(of: Data([0x07, 0x08])) == Data([0x07, 0x08]))
         #expect(EversenseE3.GetCurrentGlucosePacket().payload(of: Data()).isEmpty)
     }
@@ -748,7 +734,6 @@ struct E3PacketBoundsTests {
         #expect(BinaryOperations.timeZoneArray(offsetSeconds: 0) == Data([0x00, 0x00]))
         // +5:30 -> byte1 = (30 & 7) << 5 = 0xC0, byte2 = (5 << 3) | ((30 & 56) >> 3) = 0x2B.
         #expect(BinaryOperations.timeZoneArray(offsetSeconds: 19_800) == Data([0xC0, 0x2B]))
-        // The helper clamps negative components to zero; sign discarding happens via abs() in toTimeZoneArray().
         #expect(BinaryOperations.timeZoneArray(offsetSeconds: -19_800) == Data([0x00, 0x00]))
         // +14:00, the largest offset TimeZone(secondsFromGMT:) accepts.
         #expect(BinaryOperations.timeZoneArray(offsetSeconds: 50_400) == Data([0x00, 0x70]))
@@ -778,14 +763,12 @@ struct E3PacketBoundsTests {
     }
 
     @Test func toDateArrayEncodesValidDates() {
-        // 2026-03-15: byte1 = (3 << 5) | 15, byte2 = (26 << 1) | 0; valid dates encode byte-identically.
+        // 2026-03-15: byte1 = (3 << 5) | 15, byte2 = (26 << 1) | 0
         #expect(BinaryOperations.toDateArray(date: Self.date(year: 2026, month: 3, day: 15)) == Data([0x6F, 0x34]))
-        // Year 2000 is the base of the wire field.
         #expect(BinaryOperations.toDateArray(date: Self.date(year: 2000, month: 1, day: 1)) == Data([0x21, 0x00]))
     }
 
     @Test func toDateArraySaturatesOutOfRangeYears() {
-        // Pre-2000 dates saturate the year field to 0 (UInt8(year - 2000) would trap).
         // 1999-06-15: byte1 = (6 << 5) | 15, byte2 = (0 << 1) | 0.
         #expect(BinaryOperations.toDateArray(date: Self.date(year: 1999, month: 6, day: 15)) == Data([0xCF, 0x00]))
 
@@ -798,7 +781,6 @@ struct E3PacketBoundsTests {
         #expect(distantFuture.count == 2)
         #expect((distantFuture[1] & 0xFE) == 0xFE)
 
-        // Year 2255 is the top of the wire field.
         #expect(BinaryOperations.toDateArray(date: Self.date(year: 2255, month: 1, day: 1)) == Data([0x21, 0xFE]))
     }
 }

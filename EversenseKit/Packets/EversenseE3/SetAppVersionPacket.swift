@@ -33,7 +33,7 @@ extension EversenseE3 {
                 return nil
             }
 
-            // The wire bytes narrow each component to UInt8; the asymmetric (i2 low, i2 high, i1, i0) layout is intentional.
+            // Wire layout: i2 low, i2 high, i1, i0
             guard (0 ... 255).contains(i0), (0 ... 255).contains(i1), (0 ... 255).contains(i2) else {
                 return nil
             }

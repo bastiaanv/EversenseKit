@@ -245,7 +245,6 @@ extension BasePacket {
         }
     }
 
-    /// Response payload after the header offset; `start` is clamped to the received length, so a truncated packet yields a shorter slice instead of an out-of-bounds range.
     func payload(of data: Data) -> Data {
         data.subdata(in: min(start, data.count) ..< data.count)
     }
